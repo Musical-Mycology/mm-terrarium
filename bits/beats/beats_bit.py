@@ -39,12 +39,13 @@ is one measure, its CALL_MEASURES and ANSWER_MEASURES both measure 1). Each beat
 them lights one of the tower's RESPONDERS (4), chosen by where the beat falls in
 its measure: 1 to 1.99 the first responder, 2 to 2.99 the second, 3 to 3.99
 the third and 4 to 4.99 the fourth. A responder starts at its gesture's
-GESTURE_RGB on its beat, red for a tap, green for a swing and blue for a
-squeeze, and fades to dark over RESPONDER_FADE_S, stepped each tick by fires()
-as in MinigameBit. Each gesture fades on its own and a responder shows their
-sum, so a beat asking for a tap and a swing lights yellow, and a beat landing
-on a responder still fading mixes with what is left of it; a beat of the same
-gesture restarts that gesture's fade from full.
+gesture's colour on its beat, red for a tap, yellow for a swing and blue for
+a squeeze, and fades to dark over RESPONDER_FADE_S, stepped each tick by
+fires() as in MinigameBit. Each gesture fades on its own and a responder mixes
+them as paints do (RYB_MIX): red and yellow make orange, red and blue purple,
+yellow and blue green, and all three white. A beat landing on a responder still
+fading mixes with what is left of it; a beat of the same gesture restarts that
+gesture's fade from full.
 Every responder runs the light delay behind the grid, in seconds whatever the
 tempo, so that its light meets the music coming out of the speaker: Arco takes
 no timestamps, so the sound cannot be sent early, only the light held back.
@@ -85,9 +86,9 @@ Every recognized gesture sounds on that player's own tuneshroom as a PlayCue,
 sent to the device as /<dev>/play <sample> "key=<key>": the key follows the
 judgment and the sample the gesture. Judged GOOD it is the key
 GOOD_KEY_TRACK (music1's Basic Sine Keys) has sounding at the answer beat it
-took (good_key), so a run of GOOD gestures plays the keys' line; judged BAD
-it is BAD_TAP_KEY; a tap plays TAP_SAMPLE, a swing SWING_SAMPLE and a squeeze
-SQUEEZE_SAMPLE. Not judged (before Start, or taking no beat), a tap plays
+took (good_key), so a run of GOOD gestures plays the keys' line, a tap on
+TAP_SAMPLE, a swing on SWING_SAMPLE and a squeeze on SQUEEZE_SAMPLE; judged
+BAD, any gesture plays BAD_SAMPLE at BAD_TAP_KEY. Not judged (before Start, or taking no beat), a tap plays
 TAP_SAMPLE at TAP_KEY, a swing SWING_SAMPLE at SWING_KEY and a squeeze
 SQUEEZE_SAMPLE at SQUEEZE_KEY. It is
 untimed, so the shroom sounds it as the cue arrives, with no cue_horizon. The
@@ -270,11 +271,20 @@ PROGRESS_MIN_POINTS = 0.1       # a tap must earn more than this to add 1
 RESPONDERS = BEATS_PER_MEASURE  # one per beat of the measure, bottom first
 RESPONDER_PIXELS = 24           # LEDs a responder light
 RESPONDER_FADE_S = 0.5          # a responder's fade, full to dark
-# A responder's colour for each gesture its beat asks for, at half bright;
-# a responder lit for several at once shows their sum.
-GESTURE_RGB = {"tap": (64, 0, 0),           # red
-               "swing": (0, 64, 0),         # green
-               "squeeze": (0, 0, 64)}       # blue
+# Each gesture is one paint primary on a responder: a tap red, a swing yellow
+# and a squeeze blue.
+GESTURE_RYB = {"tap": 0, "swing": 1, "squeeze": 2}
+# A responder's colour, at half bright, for each mix of the primaries, keyed
+# by (red, yellow, blue) present; mixes between these corners (one paint
+# fading under another) are blended across them (ryb_to_rgb).
+RYB_MIX = {(0, 0, 0): (0, 0, 0),           # nothing: dark
+           (1, 0, 0): (64, 0, 0),          # red
+           (0, 1, 0): (64, 48, 0),         # yellow
+           (0, 0, 1): (0, 0, 64),          # blue
+           (1, 1, 0): (64, 16, 0),         # red + yellow: orange
+           (1, 0, 1): (40, 0, 64),         # red + blue: purple
+           (0, 1, 1): (0, 64, 0),          # yellow + blue: green
+           (1, 1, 1): (64, 64, 64)}        # all three: white
 # How far a responder's light is held behind its beat until CalibrationBit has
 # measured it. Raise it if the light still leads the sound, lower it if the
 # light trails. Not measured: it is JUDGE_DELAY_S's hand-set audio delay less
@@ -286,7 +296,7 @@ LIGHT_DELAY_S = 0.0
 TAP_WINDOW_BEATS = 0.35         # either side of an answer beat: GOOD
 BAD_WINDOW_BEATS = 0.6          # either side, past TAP_WINDOW_BEATS: BAD
 LATE_GRACE_S = 0.020            # how late a tap still counts as dead on
-JUDGE_DELAY_S = 0.0             # the judgment's slide behind the grid
+JUDGE_DELAY_S = 0.050           # the judgment's slide behind the grid
 JUDGE_SLACK_S = 0.050           # a late tap's trip, before a beat closes
 
 FLASH_PIXELS = 12               # a tuneshroom's LEDs (8 ring + 4 stem)
@@ -305,6 +315,7 @@ GESTURE_SEATS = {TAP: TAP_SEAT, SWING: SWING_SEAT, SQUEEZE: SQUEEZE_SEAT}
 TAP_SAMPLE = "aaah"             # the tuneshroom's own instrument for a tap
 TAP_KEY = 69                    # A4: an unjudged tap
 BAD_TAP_KEY = 36                # C2: any BAD gesture
+BAD_SAMPLE = "aaah"             # any BAD gesture, whatever the gesture
 # A GOOD gesture plays the key this track (music1's "Basic Sine Keys") has
 # sounding at the answer beat it took, on its own loop.
 GOOD_KEY_TRACK = "sine_keys"
@@ -352,6 +363,24 @@ def measure_and_beat(grid_beat: float) -> tuple[int, float]:
     """A grid beat as (measure since Start, beat within it), both from 1."""
     measure, beat = divmod(grid_beat, BEATS_PER_MEASURE)
     return int(measure) + 1, beat + 1
+
+
+def ryb_to_rgb(ryb: tuple[float, float, float]) -> tuple[int, int, int]:
+    """A responder's RGB for paint amounts `ryb`, each 0..1: the mix's hue
+    from the amounts relative to the strongest, blended across RYB_MIX's
+    corners, at the strongest's brightness."""
+    peak = max(ryb)
+    if peak <= 0:
+        return (0, 0, 0)
+    r, y, b = (v / peak for v in ryb)
+    out = [0.0, 0.0, 0.0]
+    for corner, rgb in RYB_MIX.items():
+        weight = 1.0
+        for on, v in zip(corner, (r, y, b)):
+            weight *= v if on else 1.0 - v
+        for ch in range(3):
+            out[ch] += weight * rgb[ch]
+    return tuple(min(round(c * peak), 255) for c in out)
 
 
 def fade_value(t: float, fade_s: float) -> int:
@@ -737,10 +766,11 @@ class BeatsBit(Bit):
                 self._responders[(responder, gesture)] = beat_at
 
     def _responder_steps(self, at: float) -> list:
-        """Each lit responder at its colour `at`: the sum of its gestures'
-        GESTURE_RGB, each scaled by its own fade's level, so gestures
-        sharing a beat, or one beat fading under the next, mix. Sent only
-        when the colour moved, and held until the last of its fades ends."""
+        """Each lit responder at its colour `at`: its gestures' paints
+        (GESTURE_RYB), each as much as its own fade's level, mixed by
+        ryb_to_rgb, so gestures sharing a beat, or one beat fading under the
+        next, mix. Sent only when the colour moved, and held until the last
+        of its fades ends."""
         out = []
         towers = sorted(self._towers)
         lit: dict[int, list[tuple[str, float]]] = {}
@@ -753,10 +783,11 @@ class BeatsBit(Bit):
             if r not in lit:
                 del self._responder_sent[r]
         for r, fades in sorted(lit.items()):
-            rgb = tuple(
-                min(sum(GESTURE_RGB[g][ch] * fade_value(t, RESPONDER_FADE_S)
-                        // 255 for g, t in fades), 255)
-                for ch in range(3))
+            ryb = [0.0, 0.0, 0.0]
+            for g, t in fades:
+                ryb[GESTURE_RYB[g]] = max(ryb[GESTURE_RYB[g]],
+                                          fade_value(t, RESPONDER_FADE_S) / 255)
+            rgb = ryb_to_rgb(tuple(ryb))
             if rgb == self._responder_sent.get(r):
                 continue
             self._responder_sent[r] = rgb
@@ -988,14 +1019,17 @@ class BeatsBit(Bit):
                       sample: str, key: int) -> list:
         """Judge `dev`'s `gesture` once started, and sound it on its own
         shroom: `sample` at the good_key of the beat it took if GOOD,
-        BAD_TAP_KEY if BAD, else (before Start, or once the game is over)
+        BAD_SAMPLE at BAD_TAP_KEY if BAD, else (before Start, or once the game is over)
         at `key`. The bar is repainted if it moved."""
         progress = self._progress
         judged = (self._judge(dev, gesture, at)
                   if self._started and not self._over else None)
         if judged is not None:
             rating, target = judged
-            key = BAD_TAP_KEY if rating == BAD else self.good_key(target)
+            if rating == BAD:
+                sample, key = BAD_SAMPLE, BAD_TAP_KEY
+            else:
+                key = self.good_key(target)
         out: list = [PlayCue(dev, sample, f"key={key}")]
         if self._progress != progress:
             out += self._bar_cues(at)

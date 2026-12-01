@@ -3,7 +3,8 @@ button loops music1's four tracks together from the MIDITEST Room (bits/beats/).
 import pytest
 
 from control.bit_registry import BitRegistry
-from bits.beats.beats_bit import BAR_PIXELS, BEATS_PER_MEASURE, MUSICS, map_choices
+from bits.beats.beats_bit import (BAR_PIXELS, BEATS_PER_MEASURE, MUSICS,
+                                  map_choices, ryb_to_rgb)
 from control.cues import ROOM, MusicCue, PixelFlashCue, PlayCue
 from control.role_config import (validate_role_declarations,
                                  validate_ugen_manifest)
@@ -493,31 +494,51 @@ def _first_colour(bit, r, until_beat):
 
 
 @pytest.mark.parametrize("beats, lit", [
-    ("beats1", (1, 0, 0)),           # a tap: red
-    ("beats2", (1, 1, 0)),           # a tap and a swing: red + green
-    ("beats3", (1, 1, 1)),           # a tap, a swing and a squeeze
+    ("beats1", (64, 0, 0)),          # a tap: red
+    ("beats2", (64, 16, 0)),         # a tap and a swing: red + yellow, orange
+    ("beats3", (64, 64, 64)),        # a tap, a swing and a squeeze: white
 ])
 def test_a_responder_lights_its_beats_gestures_mixed(beats, lit):
     """Beat 1 of the call asks for every gesture its beats has, each at the
-    same level; the tick can be just past the beat, so not quite at 64."""
+    same level, mixed as paints; the tick can be just past the beat, so not
+    quite at full."""
     rgb = _first_colour(_connected(beats), 0, 0.1)
-    level = max(rgb[:3])
-    assert 64 - 3 <= level <= 64
-    assert rgb == tuple(level * on for on in lit) + (0,)
+    level = max(rgb[:3]) / 64
+    assert 1 - 3 / 64 <= level <= 1
+    assert rgb[3] == 0
+    for got, full in zip(rgb[:3], lit):
+        assert got == pytest.approx(full * level, abs=1)
+
+
+@pytest.mark.parametrize("ryb, rgb", [
+    ((1, 0, 0), (64, 0, 0)),         # red
+    ((0, 1, 0), (64, 48, 0)),        # yellow
+    ((0, 0, 1), (0, 0, 64)),         # blue
+    ((1, 1, 0), (64, 16, 0)),        # orange
+    ((1, 0, 1), (40, 0, 64)),        # purple
+    ((0, 1, 1), (0, 64, 0)),         # green
+    ((1, 1, 1), (64, 64, 64)),       # white
+    ((0, 0, 0), (0, 0, 0)),          # dark
+    ((0.5, 0, 0), (32, 0, 0)),       # half-faded red: dimmer, same hue
+    ((0, 0.5, 0.5), (0, 32, 0)),     # green at half
+])
+def test_the_paints_mix_like_paints(ryb, rgb):
+    assert ryb_to_rgb(ryb) == rgb
 
 
 def test_a_beat_fading_under_another_gesture_mixes_with_it():
     """A squeeze's fade half done, then a swing on the same responder: the
-    green comes in full and the blue carries on fading, not restarted."""
+    yellow comes in full and the blue carries on fading, not restarted, so
+    the mix sits between yellow and green, then is yellow alone."""
     bit = _connected()
     bit._responders[(0, "squeeze")] = 10.0
     bit._responders[(0, "swing")] = 10.0 + RESPONDER_FADE_S / 2
     rgb = [c.rgb for c in bit._responder_steps(10.0 + RESPONDER_FADE_S / 2)
            if c.pixel == BAR_PIXELS][0]
-    assert rgb[:3] == (0, 64, 32)
+    assert rgb[:3] == ryb_to_rgb((0, 1, 128 / 255)) == (32, 56, 0)
     later = [c for c in bit._responder_steps(10.0 + RESPONDER_FADE_S)
              if c.pixel == BAR_PIXELS]
-    assert later[0].rgb[:3] == (0, 32, 0)       # the squeeze's done
+    assert later[0].rgb[:3] == (32, 24, 0)      # the squeeze's done: yellow
 
 
 def test_a_beat_on_a_fading_responder_restarts_it_from_full():
@@ -699,7 +720,7 @@ ANSWERS = (0, 1.5, 3, 4, 5.5, 7)
 CALLS = (0, 1.5, 3)
 AFTER_ONE_PASS = 8.5
 GRACE_BEATS = 0.020 / BEAT_S
-JUDGE_DELAY_S = 0.0
+JUDGE_DELAY_S = 0.050
 
 
 def _when(beat, t0=10.0):
@@ -772,22 +793,33 @@ def test_the_grace_moves_the_late_edge_out_by_20_ms():
     assert outside._open_ratings[(4.0, "tap")]["ie1"] == "BAD"
 
 
-def test_a_tap_on_the_grid_beat_is_dead_on():
-    """With no judge delay, dead on is the grid beat itself."""
+def test_a_tap_50_ms_after_the_beat_is_dead_on():
+    """Dead on is JUDGE_DELAY_S (50 ms) behind the grid beat."""
     bit = _connected()
     bit.actions()["test"][1](10.0)
-    bit.verb_handlers()["tap"]("ie1", [], _when(4.0))
+    bit.verb_handlers()["tap"]("ie1", [], _when(4.0) + 0.050)
     assert bit._open_taps[(4.0, "tap")]["ie1"] == pytest.approx(1.0)
     assert bit._open_ratings[(4.0, "tap")]["ie1"] == "GOOD"
 
 
+def test_a_tap_on_the_grid_beat_is_50_ms_early():
+    """50 ms is 0.075 beat at 90 BPM: early, so it loses points, but well
+    inside the GOOD window."""
+    bit = _connected()
+    bit.actions()["test"][1](10.0)
+    bit.verb_handlers()["tap"]("ie1", [], _when(4.0))
+    early = 0.050 / BEAT_S
+    assert bit._open_taps[(4.0, "tap")]["ie1"] == pytest.approx(1 - early / 0.35)
+    assert bit._open_ratings[(4.0, "tap")]["ie1"] == "GOOD"
+
+
 def test_a_tap_200_ms_after_the_beat_is_no_longer_dead_on():
-    """200 ms is 0.3 beat at 90 BPM: past the 20 ms grace, so it loses
-    points, but still inside the GOOD window."""
+    """200 ms after the beat is 150 ms past the slid moment, 130 ms past
+    the 20 ms grace (about 0.2 beat at 90 BPM): fewer points, still GOOD."""
     bit = _connected()
     bit.actions()["test"][1](10.0)
     bit.verb_handlers()["tap"]("ie1", [], _when(4.0) + 0.200)
-    late = (0.200 - 0.020) / BEAT_S
+    late = (0.200 - 0.050 - 0.020) / BEAT_S
     assert bit._open_taps[(4.0, "tap")]["ie1"] == pytest.approx(1 - late / 0.35)
     assert bit._open_ratings[(4.0, "tap")]["ie1"] == "GOOD"
 
@@ -1063,13 +1095,16 @@ def test_maps_sort_by_difficulty_then_variation():
         "swing": ["swing-1-1"], "squeeze": []}
 
 
-@pytest.mark.parametrize("verb, sample", [("swing", "haaa"),
-                                          ("squeeze", "uuuu")])
+@pytest.mark.parametrize("verb, good_sample", [("swing", "haaa"),
+                                               ("squeeze", "uuuu")])
 @pytest.mark.parametrize("error, key", [(0.0, "key=60"), (-0.4, "key=36")])
-def test_a_judged_swing_or_squeeze_plays_the_sine_keys_note_or_36(
-        verb, sample, error, key):
+def test_a_judged_swing_or_squeeze_plays_the_sine_keys_note_or_aaah_36(
+        verb, good_sample, error, key):
     """beats3 asks for a tap, a swing and a squeeze on beat 1 of measure 2,
-    each judged on its own: a swing from player2, a squeeze from player3."""
+    each judged on its own: a swing from player2, a squeeze from player3.
+    GOOD plays the gesture's own sample; BAD plays aaah, whatever the
+    gesture."""
+    sample = good_sample if error == 0.0 else "aaah"
     dev = {"swing": "ie2", "squeeze": "ie3"}[verb]
     bit = _trio("beats3")
     _start(bit)

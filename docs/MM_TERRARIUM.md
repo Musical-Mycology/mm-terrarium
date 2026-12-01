@@ -2535,7 +2535,8 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   speaker. Every measure (`CYCLE_BEATS`, whatever the music), the note-ons
   of the chosen beat maps (`assets/judging/{taps,swings,squeezes}/*.mid`)
   light the tower's four responders, red for
-  a tap, green for a swing and blue for a squeeze (`GESTURE_RGB`), summed where
+  a tap, yellow for a swing and blue for a squeeze (`GESTURE_RYB`), mixed as
+  paints (`RYB_MIX`: orange, purple, green, all three white) where
   gestures share a beat or one fades under another, each gesture
   fading out over
   0.5 s and held behind the grid to meet the music at the speaker, since Arco takes no
@@ -2547,8 +2548,8 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   nearest answer beat it has not yet taken within 0.35 beat either side, so the
   window in seconds follows the tempo, and earns 1 dead on, falling linearly to
   0 at the window's edge. A late tap is forgiven 20 ms first (`LATE_GRACE_S`),
-  and the whole judgment runs 200 ms behind the grid (`JUDGE_DELAY_S`), so dead
-  on is 200 ms after the beat; both are fixed in seconds. A beat with no tap
+  and the whole judgment runs 50 ms behind the grid (`JUDGE_DELAY_S`), so dead
+  on is 50 ms after the beat; both are fixed in seconds. A beat with no tap
   earns 0 and is not rated (there is no MISS). Every judged gesture is rated
   as it is judged: GOOD inside the 0.35 beat window, else BAD, whether it took
   a beat within 0.6 beat (`BAD_WINDOW_BEATS`) or took none (a stray gesture,
@@ -2570,7 +2571,7 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   beat its call asked for was answered GOOD by that gesture's player and no
   BAD gesture was made in it (`_right`). Each measure's call is picked as
   soon as a GOOD gesture on its first beat could be judged, 0.35 beat before
-  it plus the 200 ms slide, so a late gesture on the "and of 4" before may be
+  it plus the 50 ms slide, so a late gesture on the "and of 4" before may be
   judged after: it still rates and scores but does not count towards that
   measure. Stage 1 plays `STAGE1_CALLS` (tap-1-1, swing-1-1, squeeze-1-1),
   a level each; then the random stages (`_random_call`), a different call
@@ -2581,8 +2582,9 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   shows on the dropdowns, and `stage`, `level`, `level right` and `measure`
   in `status()`. Each answer beat is judged for its own gesture. A judged gesture plays, when GOOD,
   the key Basic Sine Keys has sounding at the answer beat it took (`good_key`,
-  `GOOD_KEY_TRACK`), or 36 (`BAD_TAP_KEY`) when BAD, on the shroom, aaah
-  for a tap, haaa for a swing and uuuu for a squeeze; unjudged, a tap
+  `GOOD_KEY_TRACK`), on the shroom, aaah for a tap, haaa for a swing and
+  uuuu for a squeeze; when BAD, any gesture plays aaah 36 (`BAD_SAMPLE`,
+  `BAD_TAP_KEY`); unjudged, a tap
   plays aaah 69, a swing haaa 69 and a squeeze uuuu 75. A player's score, 0 to 1, is the mean over every answer beat of their own
   gesture closed since Start, shown as `score <dev>` in `status()`, and their GOOD/BAD counts cover only their own gesture, as `rating <dev>`. A tap earning more than
   0.1 also adds 1 to the players' shared progress, out of 50, which fills the
