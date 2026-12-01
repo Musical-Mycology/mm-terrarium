@@ -2541,7 +2541,7 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   fading out over
   0.5 s and held behind the grid to meet the music at the speaker, since Arco takes no
   timestamps, so the sound cannot be sent early. The hold is CalibrationBit's
-  saved mean tap delay (`Bit.carried`), else 175 ms (`LIGHT_DELAY_S`, hand-set),
+  saved mean tap delay (`Bit.carried`), else 0 ms (`LIGHT_DELAY_S`, hand-set),
   and shows as `light delay` in `status()`. Each gesture counts from one player only (`GESTURE_SEATS`): taps from player1, swings from player2, squeezes from player3; any other player's is ignored outright (not judged, printed, sounded or blinked). Each gesture blinks only its own player's shroom (`BLINK_RGB`): player1's tap magenta, player2's swing yellow, player3's squeeze cyan. The call and the answer share the measure
   (`CALL_MEASURES` and `ANSWER_MEASURES` both measure 1): each beat the
   responders light is judged as it lights. Each shroom's tap takes the

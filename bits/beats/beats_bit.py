@@ -287,10 +287,9 @@ RYB_MIX = {(0, 0, 0): (0, 0, 0),           # nothing: dark
            (1, 1, 1): (64, 64, 64)}        # all three: white
 # How far a responder's light is held behind its beat until CalibrationBit has
 # measured it. Raise it if the light still leads the sound, lower it if the
-# light trails. Not measured: it is JUDGE_DELAY_S's hand-set audio delay less
-# the one tick (~23 ms) a light cue already loses between fires() and the next
-# render. It depends on the box's audio output, so tune it on the machine that
-# plays the Room.
+# light trails. Not measured: hand-set to 0, so an uncalibrated light goes out
+# on its grid beat. It depends on the box's audio output, so tune it on the
+# machine that plays the Room.
 LIGHT_DELAY_S = 0.0
 
 TAP_WINDOW_BEATS = 0.35         # either side of an answer beat: GOOD
