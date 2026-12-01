@@ -15,7 +15,7 @@ BEAT_S = 60.0 / 90.0
 LOOP_BEATS = 4                  # one call-and-response cycle: a measure
 TAP_RGB = (64, 0, 0)
 RESPONDER_FADE_S = 0.5
-LIGHT_DELAY_S = 0.175
+LIGHT_DELAY_S = 0.0
 
 
 def _bit():
@@ -202,7 +202,7 @@ def test_a_tap_prints_which_player_it_is_from(capsys):
         tap(dev, [], 9.0)
         assert capsys.readouterr().out == ""
     _start(bit)
-    tap("ie1", [], 10.0 + 0.75 * BEAT_S + 0.2)  # between beats 1 and 2.5
+    tap("ie1", [], 10.0 + 0.75 * BEAT_S)  # midway between beats 1 and 2.5
     out = capsys.readouterr().out
     assert "tap player1 (ie1): at measure 1" in out and "took no beat, BAD" in out
 
@@ -347,7 +347,7 @@ def test_status_tracks_devices_and_playing():
                             "tower": ["devtower1"],
                             "shrooms": ["ie1", "ie2"],
                             "tracks": "0/4",
-                            "light delay": "+175.0 ms",
+                            "light delay": "+0.0 ms",
                             "player1": "ie1", "player2": "ie2",
                             "progress": "0/50",
                             "score ie1": 0.0, "score ie2": 0.0,
@@ -410,11 +410,10 @@ def test_no_light_before_start():
     assert not [c for c in bit.fires(10.0) if isinstance(c, PixelFlashCue)]
 
 
-def test_first_beat_lights_the_first_responder_behind_start():
+def test_first_beat_lights_the_first_responder_at_start():
+    """With no light delay, Start's own cues light beat 1's responder."""
     bit = _connected()
-    assert _strikes(_start(bit)) == []
-    assert _strikes(bit.fires(10.0 + LIGHT_DELAY_S)) == [
-        (10.0 + LIGHT_DELAY_S, 0)]
+    assert _strikes(_start(bit)) == [(10.0, 0)]
 
 
 def test_the_light_runs_behind_the_music_and_the_note_stays_on_the_grid():
@@ -481,7 +480,7 @@ def test_a_responder_fades_to_dark_and_lapses_at_the_fades_end():
 
 def test_only_the_lit_responders_pixels_are_painted():
     bit = _connected()
-    cues = _run(bit, _start(bit), 10.0 + 1.5 * BEAT_S)
+    cues = _run(bit, _start(bit), 10.0 + 1.5 * BEAT_S - TICK)  # before 2.5
     flashes = [c for c in cues if isinstance(c, PixelFlashCue)]
     assert flashes and {c.pixel for c in flashes} == set(range(BAR_PIXELS, BAR_PIXELS + 24))
 
@@ -700,7 +699,7 @@ ANSWERS = (0, 1.5, 3, 4, 5.5, 7)
 CALLS = (0, 1.5, 3)
 AFTER_ONE_PASS = 8.5
 GRACE_BEATS = 0.020 / BEAT_S
-JUDGE_DELAY_S = 0.200
+JUDGE_DELAY_S = 0.0
 
 
 def _when(beat, t0=10.0):
@@ -773,22 +772,24 @@ def test_the_grace_moves_the_late_edge_out_by_20_ms():
     assert outside._open_ratings[(4.0, "tap")]["ie1"] == "BAD"
 
 
-def test_a_tap_200_ms_after_the_beat_is_dead_on():
-    bit = _connected()
-    bit.actions()["test"][1](10.0)
-    bit.verb_handlers()["tap"]("ie1", [], _when(4.0) + 0.200)
-    assert bit._open_taps[(4.0, "tap")]["ie1"] == pytest.approx(1.0)
-
-
-def test_a_tap_on_the_grid_beat_is_now_too_early_to_be_good(capsys):
-    """200 ms (0.43 beat at 130 BPM) is wider than the GOOD window's early
-    half, but inside the BAD window's."""
+def test_a_tap_on_the_grid_beat_is_dead_on():
+    """With no judge delay, dead on is the grid beat itself."""
     bit = _connected()
     bit.actions()["test"][1](10.0)
     bit.verb_handlers()["tap"]("ie1", [], _when(4.0))
-    assert bit._open_taps[(4.0, "tap")]["ie1"] == 0.0
-    assert bit._open_ratings[(4.0, "tap")]["ie1"] == "BAD"
-    assert "measure 2 beat 1, error -0.433 beats, BAD" in capsys.readouterr().out
+    assert bit._open_taps[(4.0, "tap")]["ie1"] == pytest.approx(1.0)
+    assert bit._open_ratings[(4.0, "tap")]["ie1"] == "GOOD"
+
+
+def test_a_tap_200_ms_after_the_beat_is_no_longer_dead_on():
+    """200 ms is 0.3 beat at 90 BPM: past the 20 ms grace, so it loses
+    points, but still inside the GOOD window."""
+    bit = _connected()
+    bit.actions()["test"][1](10.0)
+    bit.verb_handlers()["tap"]("ie1", [], _when(4.0) + 0.200)
+    late = (0.200 - 0.020) / BEAT_S
+    assert bit._open_taps[(4.0, "tap")]["ie1"] == pytest.approx(1 - late / 0.35)
+    assert bit._open_ratings[(4.0, "tap")]["ie1"] == "GOOD"
 
 
 def test_the_window_opens_0_35_beat_before_the_slid_moment():
@@ -873,18 +874,18 @@ def test_a_bad_tap_earns_nothing_and_adds_no_progress():
 
 
 def test_the_window_is_in_beats_so_it_follows_the_tempo():
-    """0.35 of a beat is about 162 ms at 130 BPM and 350 ms at 60: the
-    same 0.2 s late is out of the window at one and inside it at the other."""
+    """0.35 of a beat is about 233 ms at 90 BPM and 350 ms at 60: the
+    same 0.3 s late is out of the window at one and inside it at the other."""
     bit = _connected()
     bit._seq.bpm = 60.0
     bit.actions()["test"][1](10.0)
-    bit.verb_handlers()["tap"]("ie1", [], 10.0 + 4 + 0.2 + JUDGE_DELAY_S)
+    bit.verb_handlers()["tap"]("ie1", [], 10.0 + 4 + 0.3 + JUDGE_DELAY_S)
     bit._close_answers(10.0 + 100.0)
-    assert bit._earned["ie1"] == pytest.approx(1 - 0.18 / 0.35)  # 0.18 late, after grace
+    assert bit._earned["ie1"] == pytest.approx(1 - 0.28 / 0.35)  # 0.28 late, after grace
 
     fast = _connected()
     fast.actions()["test"][1](10.0)
-    fast.verb_handlers()["tap"]("ie1", [], 10.0 + 4 * BEAT_S + 0.2 + JUDGE_DELAY_S)
+    fast.verb_handlers()["tap"]("ie1", [], 10.0 + 4 * BEAT_S + 0.3 + JUDGE_DELAY_S)
     fast._close_answers(10.0 + 100.0)
     assert fast._earned["ie1"] == 0.0
     assert fast.ratings("ie1")["BAD"] == 1
@@ -1363,9 +1364,9 @@ def test_live_stack_paints_the_responders_on_the_towers_frame():
             lit_order += sorted(lit - was)
             was = lit
         seen = len(server.sent)
-    # beats 0, 2, 3 of the first measure, 8, 9, (9.5), 10, 11 of the third;
-    # 9.5 restarts the second responder, already lit.
-    assert lit_order == [0, 2, 3, 0, 1, 2, 3]
+    # The default call (taps 0, 1.5, 3; a swing on 0; squeezes 0, 3) lights
+    # responders 0, 1 and 3 in every measure, three measures in 12 beats.
+    assert lit_order == [0, 1, 3] * 3
 
 
 def test_live_stack_a_tap_blinks_both_tuneshrooms_frames():

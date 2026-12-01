@@ -281,12 +281,12 @@ GESTURE_RGB = {"tap": (64, 0, 0),           # red
 # the one tick (~23 ms) a light cue already loses between fires() and the next
 # render. It depends on the box's audio output, so tune it on the machine that
 # plays the Room.
-LIGHT_DELAY_S = 0.175
+LIGHT_DELAY_S = 0.0
 
 TAP_WINDOW_BEATS = 0.35         # either side of an answer beat: GOOD
 BAD_WINDOW_BEATS = 0.6          # either side, past TAP_WINDOW_BEATS: BAD
 LATE_GRACE_S = 0.020            # how late a tap still counts as dead on
-JUDGE_DELAY_S = 0.200           # the judgment's slide behind the grid
+JUDGE_DELAY_S = 0.0             # the judgment's slide behind the grid
 JUDGE_SLACK_S = 0.050           # a late tap's trip, before a beat closes
 
 FLASH_PIXELS = 12               # a tuneshroom's LEDs (8 ring + 4 stem)
