@@ -34,8 +34,8 @@ squeezes/squeeze-X-Y.mid), X its difficulty and Y its variation, declared in
 bit.toml's [assets] under the name tap-X-Y (map_choices). Each dropdown lists
 its gesture's maps by difficulty then variation, after NO_MAP, which asks for
 none of that gesture; until picked, each is its gesture's first map. While the
-music plays, every chosen map is the rhythm for CALL_MEASURES, the
-first of every CYCLE_BEATS (four measures). Each beat of any of
+music plays, every chosen map is the rhythm of every measure (CYCLE_BEATS
+is one measure, its CALL_MEASURES and ANSWER_MEASURES both measure 1). Each beat of any of
 them lights one of the tower's RESPONDERS (4), chosen by where the beat falls in
 its measure: 1 to 1.99 the first responder, 2 to 2.99 the second, 3 to 3.99
 the third and 4 to 4.99 the fourth. A responder starts at its gesture's
@@ -51,14 +51,15 @@ no timestamps, so the sound cannot be sent early, only the light held back.
 The delay is the mean tap delay CalibrationBit last saved in Bit.carried, or
 LIGHT_DELAY_S if nothing has been calibrated since the Terrarium started.
 
-The tower's frame pixels are BAR_PIXELS (32) of bar, then the responders'
+The tower's frame pixels are BAR_PIXELS (100) of bar, then the responders'
 RESPONDER_PIXELS (24) each, bottom first. The tower role declares no light of
 its own, so the frame is dark under the PixelFlashCue paint.
 
 The bar is the players' shared progress, 0 to PROGRESS_FULL (50): a tap earning
 more than PROGRESS_MIN_POINTS on its answer beat adds 1, whichever shroom made
-it, painted at once. The bar's BAR_LIGHTS (16) two-LED lights fill white from
-the bottom, the top one at a partial level, so every point shows. PixelFlashCue
+it, painted at once. The bar's BAR_LIGHTS (100) one-LED lights fill white from
+the bottom, two lights a point, the top one at a partial level if the
+figures ever stop dividing evenly, so every point shows. PixelFlashCue
 paint lapses, so fires() repaints it every BAR_REFRESH_S, which also picks up a
 tower that joins late. Nothing happens at full: the bar stays full and the music
 plays on.
@@ -66,9 +67,9 @@ plays on.
 Each gesture is recognized from one player only (GESTURE_SEATS): taps from
 player1, swings from player2 and squeezes from player3. Any other player's
 tap, swing or squeeze, or one from any other device, is ignored outright: not
-judged, printed, sounded or blinked. Each answer beat is rated and scored for
-its gesture's player only, so a player's score and GOOD/BAD/MISS counts cover
-just the beats of their own gesture.
+judged, printed, sounded or blinked. Each answer beat is scored for
+its gesture's player only, so a player's score and GOOD/BAD counts cover
+just their own gesture.
 
 Each gesture blinks its own player's shroom only, in its BLINK_RGB: player1's
 tap magenta, player2's swing yellow and player3's squeeze cyan, at full on all
@@ -92,10 +93,9 @@ SQUEEZE_SAMPLE at SQUEEZE_KEY. It is
 untimed, so the shroom sounds it as the cue arrives, with no cue_horizon. The
 Room plays nothing for a gesture.
 
-Call and response: the first measure of each cycle is the responders' call,
-and its other three (ANSWER_MEASURES) are the players' answer, the same rhythm
-repeated in each, judged all three times, each answer beat asking for its
-clip's gesture. Each shroom answers for itself, and
+Call and response in the same measure: each beat the responders light is
+also an answer beat, judged as it lights, so the players answer the call
+as they see it, each answer beat asking for its clip's gesture. Each shroom answers for itself, and
 each gesture is judged on its own, below as for a tap: a beat asking for a tap
 and a swing is two answer beats. Its tap takes the nearest tap beat of the answer it has
 not yet taken within TAP_WINDOW_BEATS either side, so the window in seconds
@@ -109,30 +109,41 @@ and a tap that takes no beat earns nothing.
 A player's score, 0 to 1, is the mean over every answer beat since Start whose
 window has closed.
 
-Each answer beat is also rated, per player, as its window closes: GOOD when
-the player's tap took it within TAP_WINDOW_BEATS (and earned its points), BAD
-when the tap took it outside that but within BAD_WINDOW_BEATS (earning 0), and
-MISS when no tap took it. A tap takes the nearest beat it has not yet taken
-within BAD_WINDOW_BEATS, with the same grace and slide, and the beat closes
-once that wider window, its grace and the slack have passed. status() counts
-each player's GOOD, BAD and MISS since Start.
+Every judged gesture is also rated, as it is judged: GOOD when it took an
+answer beat within TAP_WINDOW_BEATS (and earned its points), else BAD,
+whether it took a beat outside that but within BAD_WINDOW_BEATS (earning 0)
+or took no beat at all (too far from every beat it could take, or one
+already taken). There is no MISS: a beat no gesture took is not rated, only
+scored 0. A gesture that no measure around it asks for at all (a swing while
+the call is taps only) is not judged, as before Start. A tap takes the nearest beat it has not yet taken within
+BAD_WINDOW_BEATS, with the same grace and slide, and the beat closes once
+that wider window, its grace and the slack have passed. status() counts each
+player's GOOD and BAD since Start.
 
 The Console has two ways to begin. Test (the "test" action) plays the
-dropdowns' call in every cycle until the Bit is unloaded. Start runs the game:
-GAME_MEASURES (80) measures, GAME_ROUNDS (20) rounds of one cycle each, then
-the music, lights and judging stop. The game picks each round's call itself
-as the round begins, shown on the dropdowns, from how the round before it
-went: a round is passed when each player whose gesture it asked for had more
-than PASS_SHARE of that gesture's answer beats GOOD, and a failed round is
-played again with the same call. Stage 1 teaches the signals one gesture at a
-time (STAGE1_CALLS): tap-1-1 alone until player1 passes it, then swing-1-1
-alone until player2 does, then squeeze-1-1 alone until player3 does. Stage 2
-asks for all three gestures at once, each a random map of difficulty 1, with a
-fresh random pick after each pass, until STAGE2_PASSES (5) passes. Stage 3 is
-the same with maps of difficulty 1 or 2, and lasts until the game ends. The
-decision is made as the next round's call starts lighting, so a gesture
-judged after that moment (only a late one on the last beat of measure 4 can
-be) still scores but does not count towards it.
+dropdowns' call in every measure until the Bit is unloaded. Start runs the
+game: GAME_MEASURES (80) measures, then the music, lights and judging stop.
+The game is played in levels, each one call played again measure after
+measure until LEVEL_MEASURES (2) of its measures have been right, in a row
+or not; then the next level's call starts with the next measure. A measure
+is right when every beat its call asked for was answered GOOD by that
+gesture's player and nobody made a BAD gesture in it: a beat left alone, or
+one stray gesture, keeps it from being right. A gesture that took no beat
+counts in the measure its moment falls in. The game picks each measure's
+call itself, shown on the dropdowns, and status() shows the stage, the
+level, its right measures and the measure. Stage 1 teaches the signals one
+gesture at a time (STAGE1_CALLS), a level each: tap-1-1 alone, then
+swing-1-1 alone, then squeeze-1-1 alone. Stage 2 asks for two random
+gestures at once, each a random map of difficulty 1, with a fresh random
+pick (of both the gestures and the maps) for each level, until
+STAGE_LEVELS[2] (5) levels are passed. Stage 3 asks for all three gestures
+at once, each a random map of difficulty 1, until STAGE_LEVELS[3] (5)
+levels. Stage 4 is the same with maps of difficulty 1 or 2, and lasts until
+the game ends. Each measure's call is decided as soon as a GOOD gesture on
+its first beat could be judged, TAP_WINDOW_BEATS before that beat (with
+JUDGE_DELAY_S's slide), so a late gesture on the last half beat of the
+measure before (an "and of 4") may be judged after that: it still rates and
+scores but does not count towards that measure being right.
 
 The music's timing lives in control.sequencer.Sequencer.
 """
@@ -142,7 +153,7 @@ from __future__ import annotations
 import random
 import re
 from bisect import bisect_right
-from itertools import product
+from itertools import combinations, product
 from typing import NamedTuple
 
 from control.bit import MEAN_TAP_DELAY_S, Bit
@@ -162,7 +173,7 @@ SHROOMS = 3                     # seats, and players
 TOWERS = 1
 
 # The music files carry no tempo, so every music plays at this; as DeuxAraDropBit.
-BPM = 130.0
+BPM = 90.0
 
 # The Room's flsyn parts, list index = part, for every music. A track's notes
 # go out on its part whatever channel the file used. The drum part is the
@@ -200,12 +211,13 @@ MUSICS = {
 }
 
 BEATS_PER_MEASURE = 4
-# The call and response repeats every four measures, whatever the music.
-CYCLE_BEATS = 4 * BEATS_PER_MEASURE
+# The call and the answer share every measure, whatever the music: the
+# responders light each beat as the players are judged on it.
+CYCLE_BEATS = BEATS_PER_MEASURE
 # The cycle's measures, counted from 1: the call is shown in CALL_MEASURES and
-# the players repeat it in each of ANSWER_MEASURES, every one judged.
+# the players answer it in each of ANSWER_MEASURES, every one judged.
 CALL_MEASURES = (1,)
-ANSWER_MEASURES = (2, 3, 4)
+ANSWER_MEASURES = (1,)
 TAP, SWING, SQUEEZE = "tap", "swing", "squeeze"
 GESTURES = (TAP, SWING, SQUEEZE)    # also the order a beat's gestures close in
 # A gesture's beat maps are bit.toml's [assets] named <gesture>-<X>-<Y>, X the
@@ -216,16 +228,24 @@ MAP_RE = re.compile(r"(tap|swing|squeeze)-(\d+)-(\d+)")
 NO_MAP = "none"
 
 
-# The game (Start): its length, and what passes a round.
+# The game (Start): its length, and what passes a level.
 GAME_MEASURES = 80
-GAME_ROUNDS = GAME_MEASURES * BEATS_PER_MEASURE // CYCLE_BEATS     # 20
-PASS_SHARE = 0.5                # a player passes with more than this GOOD
-# Stage 1's calls, in order, each played until its gesture's player passes.
+GAME_CYCLES = GAME_MEASURES * BEATS_PER_MEASURE // CYCLE_BEATS     # 80
+# A measure is right when every beat it asks for was answered GOOD by its
+# gesture's player and no player made a BAD gesture in it. A level, one call
+# played measure after measure, is passed by this many right measures, in a
+# row or not.
+LEVEL_MEASURES = 2
+# Stage 1's calls, in order, each a level of its own.
 STAGE1_CALLS = ({TAP: "tap-1-1"}, {SWING: "swing-1-1"},
                 {SQUEEZE: "squeeze-1-1"})
-STAGE2_PASSES = 5               # stage 2's passes before stage 3
-# The hardest difficulty each random stage picks maps from.
-STAGE_DIFFICULTY = {2: 1, 3: 2}
+# The random stages, 2 on: how many gestures each level's call asks for,
+# the hardest difficulty its maps are picked from, and the levels it takes
+# to move on to the next stage (the last lasts until the game ends).
+STAGE_GESTURES = {2: 2, 3: 3, 4: 3}
+STAGE_DIFFICULTY = {2: 1, 3: 1, 4: 2}
+STAGE_LEVELS = {2: 5, 3: 5}
+LAST_STAGE = max(STAGE_GESTURES)
 
 
 def map_choices(asset_names) -> dict[str, list[str]]:
@@ -240,16 +260,16 @@ def map_choices(asset_names) -> dict[str, list[str]]:
             for gesture, maps in found.items()}
 
 
-BAR_PIXELS = 32                 # the Dev Tower's bar LEDs, ahead of the responders
-BAR_LIGHT_PIXELS = 2            # LEDs that light up as one
-BAR_LIGHTS = BAR_PIXELS // BAR_LIGHT_PIXELS     # 16
+BAR_PIXELS = 100                # the Dev Tower's bar LEDs, ahead of the responders
+BAR_LIGHT_PIXELS = 1            # LEDs that light up as one
+BAR_LIGHTS = BAR_PIXELS // BAR_LIGHT_PIXELS     # 100
 BAR_REFRESH_S = 0.5             # how often the bar's paint is renewed
 BAR_HOLD_S = 1.0                # the paint outlasts the gap to its renewal
 PROGRESS_FULL = 50              # the bar's full score
 PROGRESS_MIN_POINTS = 0.1       # a tap must earn more than this to add 1
 RESPONDERS = BEATS_PER_MEASURE  # one per beat of the measure, bottom first
 RESPONDER_PIXELS = 24           # LEDs a responder light
-RESPONDER_FADE_S = 0.25         # a responder's fade, full to dark
+RESPONDER_FADE_S = 0.5          # a responder's fade, full to dark
 # A responder's colour for each gesture its beat asks for, at half bright;
 # a responder lit for several at once shows their sum.
 GESTURE_RGB = {"tap": (64, 0, 0),           # red
@@ -270,7 +290,7 @@ JUDGE_DELAY_S = 0.200           # the judgment's slide behind the grid
 JUDGE_SLACK_S = 0.050           # a late tap's trip, before a beat closes
 
 FLASH_PIXELS = 12               # a tuneshroom's LEDs (8 ring + 4 stem)
-FLASH_FADE_S = 0.2              # a tap's blink, full to dark
+FLASH_FADE_S = 0.4              # a tap's blink, full to dark
 # Each gesture's blink, on its own player's shroom only.
 BLINK_RGB = {"tap": (255, 0, 255),        # magenta
              "swing": (255, 200, 0),      # yellow
@@ -282,20 +302,20 @@ SWING_SEAT = 1                  # swings: player2's only
 SQUEEZE_SEAT = 2                # squeezes: player3's only
 GESTURE_SEATS = {TAP: TAP_SEAT, SWING: SWING_SEAT, SQUEEZE: SQUEEZE_SEAT}
 
-TAP_SAMPLE = "guzheng"          # the tuneshroom's own instrument for a tap
+TAP_SAMPLE = "aaah"             # the tuneshroom's own instrument for a tap
 TAP_KEY = 69                    # A4: an unjudged tap
 BAD_TAP_KEY = 36                # C2: any BAD gesture
 # A GOOD gesture plays the key this track (music1's "Basic Sine Keys") has
 # sounding at the answer beat it took, on its own loop.
 GOOD_KEY_TRACK = "sine_keys"
-SQUEEZE_SAMPLE = "chime"        # the tuneshroom's own instrument for a squeeze
+SQUEEZE_SAMPLE = "uuuu"         # the tuneshroom's own instrument for a squeeze
 SQUEEZE_KEY = 75                # D#5/Eb5, as a MIDI note number
-SWING_SAMPLE = "glissando"      # the tuneshroom's own instrument for a swing
+SWING_SAMPLE = "haaa"           # the tuneshroom's own instrument for a swing
 SWING_KEY = 69                  # A4: an unjudged swing
 
 
 def responder_pixels(r: int) -> range:
-    """Responder r's pixels, after the bar: 32 + 24r..32 + 24r + 23."""
+    """Responder r's pixels, after the bar: 100 + 24r..100 + 24r + 23."""
     start = BAR_PIXELS + r * RESPONDER_PIXELS
     return range(start, start + RESPONDER_PIXELS)
 
@@ -306,14 +326,13 @@ def bar_light_value(light: int, progress: int) -> int:
     return round(min(max(filled, 0.0), 1.0) * 255)
 
 
-GOOD, BAD, MISS = "GOOD", "BAD", "MISS"
-RATINGS = (GOOD, BAD, MISS)
+GOOD, BAD = "GOOD", "BAD"
+RATINGS = (GOOD, BAD)
 
 
 def tap_rating(error_beats: float) -> str:
     """A tap's rating `error_beats` from the beat it took: GOOD inside
-    TAP_WINDOW_BEATS, else BAD (it took the beat, so it was within
-    BAD_WINDOW_BEATS)."""
+    TAP_WINDOW_BEATS, else BAD. (A tap that took no beat is BAD too.)"""
     return GOOD if abs(error_beats) <= TAP_WINDOW_BEATS else BAD
 
 
@@ -388,13 +407,18 @@ class BeatsBit(Bit):
         # The game (Start): "test" or "game" once begun.
         self._mode: str | None = None
         self._rng = random.Random()
-        self._round_calls: dict[int, dict[str, str]] = {}   # round -> call
-        self._rounds_decided = 0
+        # Each measure's call, by cycle (measure since Start, from 0).
+        self._measure_calls: dict[int, dict[str, str]] = {}
+        self._measures_decided = 0
         self._stage = 1
         self._stage1_step = 0           # STAGE1_CALLS' call under way
-        self._stage2_passes = 0
-        # GOOD answers in each round: (round, gesture) -> count.
-        self._round_good: dict[tuple[int, str], int] = {}
+        self._stage_levels = 0          # levels passed in the random stage
+        self._level = 0                 # the level under way, from 1
+        self._level_calls: list[dict[str, str]] = []    # each level's call
+        self._level_right = 0           # its right measures so far
+        # GOOD answers in each measure: (cycle, gesture) -> count.
+        self._measure_good: dict[tuple[int, str], int] = {}
+        self._measure_bad: set[int] = set()     # cycles with a BAD gesture
         self._over = False
         # Open answer beats' points: (grid beat, gesture) -> {shroom: points}.
         self._open_taps: dict[tuple[float, str], dict[str, float]] = {}
@@ -402,7 +426,7 @@ class BeatsBit(Bit):
         self._owed: dict[str, int] = {}         # shroom -> its closed beats
         # Open answer beats' ratings: (grid beat, gesture) -> {shroom: rating}.
         self._open_ratings: dict[tuple[float, str], dict[str, str]] = {}
-        # Closed answer beats' ratings: shroom -> {GOOD/BAD/MISS: count}.
+        # Every judged gesture's rating: shroom -> {GOOD/BAD: count}.
         self._ratings: dict[str, dict[str, int]] = {}
         self._progress = 0              # the players' shared bar score
         self._tracks_in = 0             # the chosen music's tracks playing
@@ -514,7 +538,7 @@ class BeatsBit(Bit):
         self._announce_measures(at)
         self._announce_answers(at)
         self._close_answers(at)
-        self._decide_rounds(at)
+        self._decide_measures(at)
         self._strike_due_beats(at)
         return (out + self._seq.advance(at) + self._responder_steps(at)
                 + self._bar_refresh(at))
@@ -568,7 +592,7 @@ class BeatsBit(Bit):
         self._seq.start(at)
         if mode == "game":
             self._decide(0)
-            self._rounds_decided = 1
+            self._measures_decided = 1
         out: list = [MusicCue(ROOM, 0xC0 | part, program, 0, when=at)
                      for part, program in enumerate(PART_PROGRAMS)
                      if program is not None]
@@ -661,9 +685,9 @@ class BeatsBit(Bit):
 
     def _cycle_layout(self, cycle: int) -> tuple[list, list] | None:
         """Cycle `cycle`'s _layout: Test's call in every cycle, the game's
-        round's own, or None for a round not yet decided or past the end."""
+        measure's own, or None for a measure not yet decided or past the end."""
         if self._mode == "game":
-            call = self._round_calls.get(cycle)
+            call = self._measure_calls.get(cycle)
             return None if call is None else self._layout(call)
         return self._beats, self._answers
 
@@ -754,10 +778,13 @@ class BeatsBit(Bit):
         return self._owns(dev, gesture)
 
     def _judge(self, dev: str, gesture: str,
-               at: float) -> tuple[str, float] | None:
+               at: float) -> tuple[str, float | None] | None:
         """Give `dev` the points of the nearest open answer beat for
         `gesture` it has not taken, returning (the rating, that beat's grid
-        beat), or None if it took no beat. `at` is presentation time, a horizon ahead of the gesture's
+        beat), or (BAD, None) if it took no beat: a gesture that is not
+        GOOD is BAD. Either way the rating counts for `dev`, and a BAD
+        spoils the measure it falls in. A gesture no measure within
+        BAD_WINDOW_BEATS asks for at all is not judged: None. `at` is presentation time, a horizon ahead of the gesture's
         own moment, while the grid is what is presented. `beat` is that
         moment with JUDGE_DELAY_S off, so the grid can be judged as it
         stands."""
@@ -772,30 +799,39 @@ class BeatsBit(Bit):
 
         cycles = range(max(int((beat - BAD_WINDOW_BEATS) // CYCLE_BEATS), 0),
                        int((beat + BAD_WINDOW_BEATS) // CYCLE_BEATS) + 1)
+        asked = [cycle * CYCLE_BEATS + a for cycle in cycles
+                 for a, g in self._cycle_answers(cycle) or ()
+                 if g == gesture]
+        if not asked:
+            return None
         candidates = [
-            target for cycle in cycles
-            for target in (cycle * CYCLE_BEATS + a
-                           for a, g in self._cycle_answers(cycle) or ()
-                           if g == gesture)
+            target for target in asked
             if (target, rank) > closed_to
             and abs(error(target)) <= BAD_WINDOW_BEATS
             and dev not in self._open_taps.get((target, gesture), {})]
         prints = self._prints(dev, gesture)
+        counts = self._ratings.setdefault(dev, dict.fromkeys(RATINGS, 0))
         if not candidates:
+            counts[BAD] += 1
+            self._measure_bad.add(max(int(beat // CYCLE_BEATS), 0))
             if prints:
                 measure, in_measure = measure_and_beat(grid_beat)
                 print(f"{gesture} {self._tap_source(dev)}: "
                       f"at measure {measure} beat {in_measure:.3f}, "
-                      f"took no beat", flush=True)
-            return None
+                      f"took no beat, BAD", flush=True)
+            return BAD, None
         target = min(candidates, key=lambda t: abs(error(t)))
         rating = tap_rating(error(target))
         points = tap_points(error(target))
         self._open_taps.setdefault((target, gesture), {})[dev] = points
         self._open_ratings.setdefault((target, gesture), {})[dev] = rating
+        counts[rating] += 1
+        cycle = int(target // CYCLE_BEATS)
         if rating == GOOD:
-            key = (int(target // CYCLE_BEATS), gesture)
-            self._round_good[key] = self._round_good.get(key, 0) + 1
+            key = (cycle, gesture)
+            self._measure_good[key] = self._measure_good.get(key, 0) + 1
+        else:
+            self._measure_bad.add(cycle)
         if prints:
             measure, in_measure = measure_and_beat(target)
             print(f"{gesture} {self._tap_source(dev)}: "
@@ -809,9 +845,9 @@ class BeatsBit(Bit):
 
     def _close_answers(self, at: float) -> None:
         """Bank every answer beat whose BAD window, with a late gesture's
-        slack, has passed by the real time behind presentation time `at`,
-        rating it for every player: the rating of the gesture that took it,
-        else MISS."""
+        slack, has passed by the real time behind presentation time `at`:
+        its gesture's player owes it, earning the points of the gesture that
+        took it, if any. A beat no gesture took is not rated."""
         def deadline(b: float) -> float:
             return (self._seq.time_at(b + BAD_WINDOW_BEATS)
                     + JUDGE_DELAY_S + LATE_GRACE_S + JUDGE_SLACK_S)
@@ -823,62 +859,76 @@ class BeatsBit(Bit):
             key = (target, gesture)
             for dev, points in self._open_taps.pop(key, {}).items():
                 self._earned[dev] = self._earned.get(dev, 0.0) + points
-            rated = self._open_ratings.pop(key, {})
+            self._open_ratings.pop(key, None)
             owner = self._seats[GESTURE_SEATS[gesture]]
-            for dev in [owner] if owner is not None else []:
-                self._owed[dev] = self._owed.get(dev, 0) + 1
-                rating = rated.get(dev, MISS)
-                counts = self._ratings.setdefault(dev, dict.fromkeys(RATINGS, 0))
-                counts[rating] += 1
-                if rating == MISS and self._prints(dev, gesture):
-                    measure, in_measure = measure_and_beat(target)
-                    print(f"{gesture} {self._tap_source(dev)}: measure "
-                          f"{measure} beat {in_measure:g}, MISS", flush=True)
+            if owner is not None:
+                self._owed[owner] = self._owed.get(owner, 0) + 1
             self._last_closed = (target, GESTURES.index(gesture))
             self._answers_closed += 1
 
     # -- the game ---------------------------------------------------------
 
-    def _decide_rounds(self, at: float) -> None:
-        """In the game, pick each round's call as its first light comes due
-        by `at` (its cycle's start, the light delay behind), so the round
-        before it has been judged as far as it can be."""
+    def _decide_measures(self, at: float) -> None:
+        """In the game, pick each measure's call by the moment a GOOD gesture
+        on its first beat could first be judged (TAP_WINDOW_BEATS early,
+        JUDGE_DELAY_S behind the grid, less JUDGE_SLACK_S for the tick), and
+        by its first light at the latest, so the measure before it has been
+        judged as far as it can be."""
         if self._mode != "game":
             return
-        while (self._rounds_decided < GAME_ROUNDS
-               and self._seq.time_at(self._rounds_decided * CYCLE_BEATS)
-               + self._light_delay() <= at):
-            self._decide(self._rounds_decided)
-            self._rounds_decided += 1
+        while self._measures_decided < GAME_CYCLES:
+            start = self._measures_decided * CYCLE_BEATS
+            judged = (self._seq.time_at(start - TAP_WINDOW_BEATS)
+                      + JUDGE_DELAY_S - JUDGE_SLACK_S)
+            lit = self._seq.time_at(start) + self._light_delay()
+            if judged > at - self.cue_horizon and lit > at:
+                return
+            self._decide(self._measures_decided)
+            self._measures_decided += 1
 
-    def _passed(self, rnd: int) -> bool:
-        """Whether every gesture round `rnd` asked for had more than
-        PASS_SHARE of its answer beats GOOD."""
-        answers = self._layout(self._round_calls[rnd])[1]
-        for gesture in self._round_calls[rnd]:
+    def _right(self, cycle: int) -> bool:
+        """Whether measure `cycle` was right: every beat its call asked for
+        answered GOOD by its gesture's player, and no BAD gesture in it."""
+        if cycle in self._measure_bad:
+            return False
+        call = self._measure_calls[cycle]
+        answers = self._layout(call)[1]
+        for gesture in call:
             total = sum(1 for _b, g in answers if g == gesture)
-            good = self._round_good.get((rnd, gesture), 0)
-            if not total or good / total <= PASS_SHARE:
+            good = self._measure_good.get((cycle, gesture), 0)
+            if not total or good < total:
                 return False
         return True
 
-    def _random_call(self, difficulty: int,
+    def _random_call(self, stage: int,
                      previous: dict[str, str] | None) -> dict[str, str]:
-        """A random map for every gesture, each of `difficulty` or easier,
-        other than `previous` as a whole whenever another can be had."""
+        """A random call for random stage `stage`: STAGE_GESTURES[stage]
+        of the gestures, each a map of STAGE_DIFFICULTY[stage] or easier,
+        other than `previous` as a whole whenever another can be had. Every
+        such call is equally likely, whichever gestures it asks for."""
+        difficulty = STAGE_DIFFICULTY[stage]
         pools = {g: [m for m in self._maps[g]
                      if self._difficulty[m] <= difficulty]
                  for g in GESTURES}
-        calls = [dict(zip(pools, combo)) for combo in product(
-                     *pools.values())]
+        calls = [dict(zip(gestures, combo))
+                 for gestures in combinations(GESTURES, STAGE_GESTURES[stage])
+                 for combo in product(*(pools[g] for g in gestures))]
         others = [c for c in calls if c != previous]
         return self._rng.choice(others or calls)
 
-    def _decide(self, rnd: int) -> None:
-        """Pick round `rnd`'s call from how round rnd - 1 went: the same call
-        again after a fail, else the stage's next."""
-        previous = self._round_calls.get(rnd - 1)
-        passed = previous is not None and self._passed(rnd - 1)
+    def _decide(self, cycle: int) -> None:
+        """Pick measure `cycle`'s call from how the measure before it went:
+        the level's call again until LEVEL_MEASURES of its measures have been
+        right, then the stage's next level."""
+        previous = self._measure_calls.get(cycle - 1)
+        passed = False
+        if previous is not None:
+            right = self._right(cycle - 1)
+            self._level_right += right
+            passed = self._level_right >= LEVEL_MEASURES
+            print(f"measure {cycle}: {'right' if right else 'not right'}, "
+                  f"level {self._level} {self._level_right}/{LEVEL_MEASURES}",
+                  flush=True)
         if previous is None:
             call = STAGE1_CALLS[0]
         elif not passed:
@@ -889,27 +939,32 @@ class BeatsBit(Bit):
                 call = STAGE1_CALLS[self._stage1_step]
             else:
                 self._stage = 2
-                call = self._random_call(STAGE_DIFFICULTY[2], previous)
+                call = self._random_call(self._stage, previous)
         else:
-            if self._stage == 2:
-                self._stage2_passes += 1
-                if self._stage2_passes >= STAGE2_PASSES:
-                    self._stage = 3
-            call = self._random_call(STAGE_DIFFICULTY[self._stage], previous)
+            if self._stage < LAST_STAGE:
+                self._stage_levels += 1
+                if self._stage_levels >= STAGE_LEVELS[self._stage]:
+                    self._stage += 1
+                    self._stage_levels = 0
+            call = self._random_call(self._stage, previous)
         call = dict(call)
-        self._round_calls[rnd] = call
+        self._measure_calls[cycle] = call
         self._chosen = {g: call.get(g, NO_MAP) for g in GESTURES}
-        if previous is not None:
-            print(f"round {rnd}: {'passed' if passed else 'failed'}",
-                  flush=True)
-        print(f"====== Round {rnd + 1}/{GAME_ROUNDS}, stage {self._stage}: "
-              f"{' '.join(call.values())} ======", flush=True)
+        if previous is None or passed:
+            if passed:
+                print(f"level {self._level}: passed", flush=True)
+            self._level += 1
+            self._level_right = 0
+            self._level_calls.append(call)
+            print(f"====== Level {self._level}, stage {self._stage}: "
+                  f"{' '.join(call.values())} (from measure {cycle + 1}/"
+                  f"{GAME_CYCLES}) ======", flush=True)
 
     def _game_end(self, at: float) -> list:
         """At the end of GAME_MEASURES, the music stops; the lights and the
-        judging stop with the last round."""
+        judging stop with the last measure."""
         if (self._mode != "game" or self._over
-                or at < self._seq.time_at(GAME_ROUNDS * CYCLE_BEATS)):
+                or at < self._seq.time_at(GAME_CYCLES * CYCLE_BEATS)):
             return []
         self._over = True
         print("====== Game Over ======", flush=True)
@@ -933,10 +988,11 @@ class BeatsBit(Bit):
                       sample: str, key: int) -> list:
         """Judge `dev`'s `gesture` once started, and sound it on its own
         shroom: `sample` at the good_key of the beat it took if GOOD,
-        BAD_TAP_KEY if BAD, else at `key`. The bar is
-        repainted if it moved."""
+        BAD_TAP_KEY if BAD, else (before Start, or once the game is over)
+        at `key`. The bar is repainted if it moved."""
         progress = self._progress
-        judged = self._judge(dev, gesture, at) if self._started else None
+        judged = (self._judge(dev, gesture, at)
+                  if self._started and not self._over else None)
         if judged is not None:
             rating, target = judged
             key = BAD_TAP_KEY if rating == BAD else self.good_key(target)
@@ -1046,8 +1102,8 @@ class BeatsBit(Bit):
         return self._earned.get(dev, 0.0) / self._owed[dev]
 
     def ratings(self, dev: str) -> dict[str, int]:
-        """`dev`'s GOOD, BAD and MISS counts over the answer beats closed
-        since Start."""
+        """`dev`'s GOOD and BAD counts over its gestures judged since
+        Start."""
         return dict(self._ratings.get(dev, dict.fromkeys(RATINGS, 0)))
 
     def status(self) -> dict:
@@ -1056,7 +1112,9 @@ class BeatsBit(Bit):
                 "state": ("over" if self._over else
                           "playing" if self._started else "waiting"),
                 **({"stage": self._stage,
-                    "round": f"{self._rounds_decided}/{GAME_ROUNDS}"}
+                    "level": self._level,
+                    "level right": f"{self._level_right}/{LEVEL_MEASURES}",
+                    "measure": f"{self._measures_decided}/{GAME_CYCLES}"}
                    if self._mode == "game" else {}),
                 "tracks": f"{self._tracks_in}/{len(MUSICS[self._music])}",
                 "tower": sorted(self._towers),

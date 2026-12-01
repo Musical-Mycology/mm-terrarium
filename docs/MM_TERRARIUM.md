@@ -2522,7 +2522,7 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   started) moves through `MUSICS`: `music1` is the four files of
   `assets/music/music1/` (808 Pure, Abel Bass, Basic Sine Keys, Thicket Kit),
   one `[assets]` key each. `start` ("Start") brings in every track of the
-  chosen music together and loops them at 130 BPM with a `Sequencer` until
+  chosen music together and loops them at 90 BPM with a `Sequencer` until
   unloaded, however many of those devices have joined; `status()` shows
   `tracks` as in/total. Every track runs on its own loop length from the same
   beat 0 (`Track.loop_beats` pins each of music1's to 32, dropping the note
@@ -2532,23 +2532,28 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   synth bass 39 (Abel Bass), chosen from the file names, as the files
   carry no programs. `status()` shows `music` and `state`. A `MusicCue` is Room
   audio only, so the music sounds from the Room's flsyn, not the devtower's
-  speaker. Every four measures (`CYCLE_BEATS`, whatever the music), the note-ons
+  speaker. Every measure (`CYCLE_BEATS`, whatever the music), the note-ons
   of the chosen beat maps (`assets/judging/{taps,swings,squeezes}/*.mid`)
-  light the tower's four responders in the first measure only, red for
+  light the tower's four responders, red for
   a tap, green for a swing and blue for a squeeze (`GESTURE_RGB`), summed where
   gestures share a beat or one fades under another, each gesture
   fading out over
-  0.25 s and held behind the grid to meet the music at the speaker, since Arco takes no
+  0.5 s and held behind the grid to meet the music at the speaker, since Arco takes no
   timestamps, so the sound cannot be sent early. The hold is CalibrationBit's
   saved mean tap delay (`Bit.carried`), else 175 ms (`LIGHT_DELAY_S`, hand-set),
-  and shows as `light delay` in `status()`. Each gesture counts from one player only (`GESTURE_SEATS`): taps from player1, swings from player2, squeezes from player3; any other player's is ignored outright (not judged, printed, sounded or blinked). Each gesture blinks only its own player's shroom (`BLINK_RGB`): player1's tap magenta, player2's swing yellow, player3's squeeze cyan. Measures 2, 3 and 4 are the players' answer:
-  measure 1's call repeated three times, each judged (`ANSWER_MEASURES`). Each shroom's tap takes the
+  and shows as `light delay` in `status()`. Each gesture counts from one player only (`GESTURE_SEATS`): taps from player1, swings from player2, squeezes from player3; any other player's is ignored outright (not judged, printed, sounded or blinked). Each gesture blinks only its own player's shroom (`BLINK_RGB`): player1's tap magenta, player2's swing yellow, player3's squeeze cyan. The call and the answer share the measure
+  (`CALL_MEASURES` and `ANSWER_MEASURES` both measure 1): each beat the
+  responders light is judged as it lights. Each shroom's tap takes the
   nearest answer beat it has not yet taken within 0.35 beat either side, so the
   window in seconds follows the tempo, and earns 1 dead on, falling linearly to
   0 at the window's edge. A late tap is forgiven 20 ms first (`LATE_GRACE_S`),
   and the whole judgment runs 200 ms behind the grid (`JUDGE_DELAY_S`), so dead
   on is 200 ms after the beat; both are fixed in seconds. A beat with no tap
-  earns 0 and a stray tap earns nothing. The Console's Tap, Swing and Squeeze dropdowns
+  earns 0 and is not rated (there is no MISS). Every judged gesture is rated
+  as it is judged: GOOD inside the 0.35 beat window, else BAD, whether it took
+  a beat within 0.6 beat (`BAD_WINDOW_BEATS`) or took none (a stray gesture,
+  or a second on a beat already taken). A gesture no measure around it asks
+  for at all is not judged. The Console's Tap, Swing and Squeeze dropdowns
   pick the call, one beat map per gesture (fixed at Start): a one-measure clip
   `assets/judging/taps/tap-X-Y.mid` (`swings/swing-X-Y.mid`,
   `squeezes/squeeze-X-Y.mid`), X the difficulty and Y the variation, declared in
@@ -2557,24 +2562,31 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   each starts on its first map. A new map needs only its file and its
   `[assets]` line. The dropdowns' call is what the Test button plays, in every cycle
   until unloaded. The Start button instead runs the game (`_decide`):
-  `GAME_MEASURES` (80) measures, `GAME_ROUNDS` (20) one-cycle rounds, then the
-  music is disabled and no more calls light or answers open. Each round's call
-  is picked as its first light comes due, from the round before: passed when
-  each asked gesture's player had more than `PASS_SHARE` (0.5) of its answer
-  beats GOOD, else the same call again. Stage 1 plays `STAGE1_CALLS`
-  (tap-1-1, swing-1-1, squeeze-1-1) one at a time; stage 2 random difficulty-1
-  maps for all three gestures, a different call after each pass, for
-  `STAGE2_PASSES` (5) passes; stage 3 the same from difficulty 1 and 2 until
-  the end. The round's call shows on the dropdowns, and `stage` and `round`
-  in `status()`. The chosen maps all play in measure 1, are repeated in each of measures 2, 3 and 4, and each
-  answer beat is judged for its own gesture. A judged gesture plays, when GOOD,
+  `GAME_MEASURES` (80) measures (`GAME_CYCLES`, one measure each), then the
+  music is disabled and no more calls light or answers open. The game is
+  played in levels: a level's call plays measure after measure until
+  `LEVEL_MEASURES` (2) of its measures have been right, in a row or not, and
+  the next level starts with the next measure. A measure is right when every
+  beat its call asked for was answered GOOD by that gesture's player and no
+  BAD gesture was made in it (`_right`). Each measure's call is picked as
+  soon as a GOOD gesture on its first beat could be judged, 0.35 beat before
+  it plus the 200 ms slide, so a late gesture on the "and of 4" before may be
+  judged after: it still rates and scores but does not count towards that
+  measure. Stage 1 plays `STAGE1_CALLS` (tap-1-1, swing-1-1, squeeze-1-1),
+  a level each; then the random stages (`_random_call`), a different call
+  for each level, each asking for `STAGE_GESTURES` gestures from maps up to
+  `STAGE_DIFFICULTY` for `STAGE_LEVELS` levels: stage 2 two random gestures,
+  difficulty 1, for 5 levels; stage 3 all three, difficulty 1, for 5 levels;
+  stage 4 all three from difficulty 1 and 2 until the end. The measure's call
+  shows on the dropdowns, and `stage`, `level`, `level right` and `measure`
+  in `status()`. Each answer beat is judged for its own gesture. A judged gesture plays, when GOOD,
   the key Basic Sine Keys has sounding at the answer beat it took (`good_key`,
-  `GOOD_KEY_TRACK`), or 36 (`BAD_TAP_KEY`) when BAD, on the shroom, guzheng
-  for a tap, glissando for a swing and chime for a squeeze; unjudged, a tap
-  plays guzheng 69, a swing glissando 69 and a squeeze chime 75. A player's score, 0 to 1, is the mean over every answer beat of their own
-  gesture closed since Start, and their GOOD/BAD/MISS counts cover only those beats, shown as `score <dev>` in `status()`. A tap earning more than
+  `GOOD_KEY_TRACK`), or 36 (`BAD_TAP_KEY`) when BAD, on the shroom, aaah
+  for a tap, haaa for a swing and uuuu for a squeeze; unjudged, a tap
+  plays aaah 69, a swing haaa 69 and a squeeze uuuu 75. A player's score, 0 to 1, is the mean over every answer beat of their own
+  gesture closed since Start, shown as `score <dev>` in `status()`, and their GOOD/BAD counts cover only their own gesture, as `rating <dev>`. A tap earning more than
   0.1 also adds 1 to the players' shared progress, out of 50, which fills the
-  tower's 32-LED bar white from the bottom and shows as `progress`. The roles
+  tower's 100-LED bar white from the bottom, two LEDs a point, and shows as `progress`. The roles
   stay unscored JAM roles, so seating and Start are unaffected.
 - **CalibrationBit** (`bits/calibration/`, display name "Calibration", MIDITEST,
   kind `music`, `[start] when = "immediate"`, no simulated devices by default):
@@ -2597,13 +2609,13 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   sorts devices by id with `admits`: `ie<N>` takes `player`,
   `devtower<N>` (instrument `devtower`) takes `tower` (both unscored,
   uncapped JAM roles), anything else gets solo. A Tower is a plain
-  device, not a Room fixture: no Arm, no Room node, a 128 px player frame
-  (the `devtower` instrument declares `pixels = 128`; a player device's
+  device, not a Room fixture: no Arm, no Room node, a 196 px player frame
+  (the `devtower` instrument declares `pixels = 196`; a player device's
   frame is its carried instrument's pixels, never under 12,
   `control/role_config.py`'s `player_pixels`, so every other device keeps
-  12). Its first 32 LEDs, the bar, are four groups of four two-LED
-  lights, bottom first (group g is pixels 8g..8g+7); the next 96 are four
-  RGB responder lights of 24 LEDs (responder r is pixels 32+24r..32+24r+23),
+  12). Its first 100 LEDs, the bar, are four groups of 25 one-LED
+  lights, bottom first (group g is pixels 25g..25g+24); the next 96 are four
+  RGB responder lights of 24 LEDs (responder r is pixels 100+24r..100+24r+23),
   each painted with its colour in R, G, B and W at 0. Every beat, in every
   phase, lights the next responder in order (1, 2, 3, 4, 1, ...) white on
   the same fade as the bar's blink. In phase N group N blinks white at 130

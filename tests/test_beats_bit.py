@@ -3,7 +3,7 @@ button loops music1's four tracks together from the MIDITEST Room (bits/beats/).
 import pytest
 
 from control.bit_registry import BitRegistry
-from bits.beats.beats_bit import BEATS_PER_MEASURE, MUSICS, map_choices
+from bits.beats.beats_bit import BAR_PIXELS, BEATS_PER_MEASURE, MUSICS, map_choices
 from control.cues import ROOM, MusicCue, PixelFlashCue, PlayCue
 from control.role_config import (validate_role_declarations,
                                  validate_ugen_manifest)
@@ -11,10 +11,10 @@ from control.terrarium_config import load_terrarium_config
 
 NAME = "BeatsBit"
 TICK = 1.0 / 44
-BEAT_S = 60.0 / 130.0
-LOOP_BEATS = 16
+BEAT_S = 60.0 / 90.0
+LOOP_BEATS = 4                  # one call-and-response cycle: a measure
 TAP_RGB = (64, 0, 0)
-RESPONDER_FADE_S = 0.25
+RESPONDER_FADE_S = 0.5
 LIGHT_DELAY_S = 0.175
 
 
@@ -202,8 +202,9 @@ def test_a_tap_prints_which_player_it_is_from(capsys):
         tap(dev, [], 9.0)
         assert capsys.readouterr().out == ""
     _start(bit)
-    tap("ie1", [], 10.0)
-    assert "tap player1 (ie1): at measure 1" in capsys.readouterr().out
+    tap("ie1", [], 10.0 + 0.75 * BEAT_S + 0.2)  # between beats 1 and 2.5
+    out = capsys.readouterr().out
+    assert "tap player1 (ie1): at measure 1" in out and "took no beat, BAD" in out
 
 
 def test_start_fixes_the_players():
@@ -350,8 +351,8 @@ def test_status_tracks_devices_and_playing():
                             "player1": "ie1", "player2": "ie2",
                             "progress": "0/50",
                             "score ie1": 0.0, "score ie2": 0.0,
-                            "rating ie1": "GOOD 0 BAD 0 MISS 0",
-                            "rating ie2": "GOOD 0 BAD 0 MISS 0"}
+                            "rating ie1": "GOOD 0 BAD 0",
+                            "rating ie2": "GOOD 0 BAD 0"}
     _start(bit)
     assert bit.status()["state"] == "playing"
 
@@ -383,13 +384,13 @@ def _strikes(cues):
     out = []
     level = {}
     for c in flashes:
-        r, offset = divmod(c.pixel - 32, 24)
+        r, offset = divmod(c.pixel - BAR_PIXELS, 24)
         if offset:
             continue
         assert sorted(f.pixel for f in flashes
                       if f.when == c.when and f.rgb == c.rgb
-                      and (f.pixel - 32) // 24 == r) \
-            == list(range(32 + 24 * r, 32 + 24 * (r + 1)))
+                      and (f.pixel - BAR_PIXELS) // 24 == r) \
+            == list(range(BAR_PIXELS + 24 * r, BAR_PIXELS + 24 * (r + 1)))
         if sum(c.rgb) > level.get(r, 0):
             out.append((c.when, r))
         level[r] = sum(c.rgb)
@@ -452,10 +453,10 @@ def test_a_beat_lights_on_its_tick_not_ahead_of_it():
     _start(bit)
     before = 10.0 + 1.5 * BEAT_S + LIGHT_DELAY_S - 0.001
     assert not [c for c in bit.fires(before) if isinstance(c, PixelFlashCue)
-                and 32 + 24 <= c.pixel]
+                and BAR_PIXELS + 24 <= c.pixel]
     lit = [c for c in bit.fires(10.0 + 1.5 * BEAT_S + LIGHT_DELAY_S)
-           if isinstance(c, PixelFlashCue) and c.pixel >= 32 + 24]
-    assert sorted(c.pixel for c in lit) == list(range(56, 80))
+           if isinstance(c, PixelFlashCue) and c.pixel >= BAR_PIXELS + 24]
+    assert sorted(c.pixel for c in lit) == list(range(BAR_PIXELS + 24, BAR_PIXELS + 48))
 
 
 def test_a_responder_fades_to_dark_and_lapses_at_the_fades_end():
@@ -467,7 +468,7 @@ def test_a_responder_fades_to_dark_and_lapses_at_the_fades_end():
         at += TICK
         cues += bit.fires(at)
     first = sorted((c for c in cues if isinstance(c, PixelFlashCue)
-                    and c.pixel == 32), key=lambda c: c.when)
+                    and c.pixel == BAR_PIXELS), key=lambda c: c.when)
     reds = [c.rgb[0] for c in first]
     assert reds == sorted(reds, reverse=True)
     assert reds[0] >= TAP_RGB[0] * (1 - TICK / RESPONDER_FADE_S) - 1
@@ -482,14 +483,14 @@ def test_only_the_lit_responders_pixels_are_painted():
     bit = _connected()
     cues = _run(bit, _start(bit), 10.0 + 1.5 * BEAT_S)
     flashes = [c for c in cues if isinstance(c, PixelFlashCue)]
-    assert flashes and {c.pixel for c in flashes} == set(range(32, 56))
+    assert flashes and {c.pixel for c in flashes} == set(range(BAR_PIXELS, BAR_PIXELS + 24))
 
 
 def _first_colour(bit, r, until_beat):
     """Responder r's first colour painted on the way to `until_beat`."""
     cues = _run(bit, _start(bit), 10.0 + until_beat * BEAT_S + LIGHT_DELAY_S)
     return next(c.rgb for c in cues if isinstance(c, PixelFlashCue)
-                and c.pixel == 32 + 24 * r)
+                and c.pixel == BAR_PIXELS + 24 * r)
 
 
 @pytest.mark.parametrize("beats, lit", [
@@ -513,16 +514,16 @@ def test_a_beat_fading_under_another_gesture_mixes_with_it():
     bit._responders[(0, "squeeze")] = 10.0
     bit._responders[(0, "swing")] = 10.0 + RESPONDER_FADE_S / 2
     rgb = [c.rgb for c in bit._responder_steps(10.0 + RESPONDER_FADE_S / 2)
-           if c.pixel == 32][0]
+           if c.pixel == BAR_PIXELS][0]
     assert rgb[:3] == (0, 64, 32)
     later = [c for c in bit._responder_steps(10.0 + RESPONDER_FADE_S)
-             if c.pixel == 32]
+             if c.pixel == BAR_PIXELS]
     assert later[0].rgb[:3] == (0, 32, 0)       # the squeeze's done
 
 
 def test_a_beat_on_a_fading_responder_restarts_it_from_full():
     """Beats 2 and 2.5 of beats4's taps land on the second responder, a
-    quarter of a second apart, inside its quarter-second fade."""
+    third of a second apart, inside its half-second fade."""
     bit = _connected("beats4")
     cues = _run(bit, _start(bit), 10.0 + 1.75 * BEAT_S + LIGHT_DELAY_S)
     assert [r for _w, r in _strikes(cues)][-2:] == [1, 1]
@@ -541,9 +542,9 @@ def test_shroom_role_uses_tap():
                                                       "squeeze"]
 
 
-def test_shroom_role_declares_the_guzheng_glissando_and_chime_samples():
-    assert _bit().role_table.roles["shroom"].samples == ["guzheng",
-                                                         "glissando", "chime"]
+def test_shroom_role_declares_the_aaah_haaa_and_uuuu_samples():
+    assert _bit().role_table.roles["shroom"].samples == ["aaah",
+                                                         "haaa", "uuuu"]
 
 
 MAGENTA, YELLOW, CYAN = (255, 0, 255, 0), (255, 200, 0, 0), (0, 255, 255, 0)
@@ -553,7 +554,7 @@ def test_a_tap_blinks_only_player1_magenta_at_full_on_all_its_leds():
     cues = _flashes(_tap(_trio(), "ie1", 10.0))
     assert {(c.dev, c.pixel) for c in cues} == {("ie1", px) for px in range(12)}
     assert all(c.rgb == MAGENTA and c.when == 10.0
-               and c.duration == 0.2 for c in cues)
+               and c.duration == 0.4 for c in cues)
 
 
 def test_the_blink_fades_to_dark_and_lapses_at_the_fades_end():
@@ -561,7 +562,7 @@ def test_the_blink_fades_to_dark_and_lapses_at_the_fades_end():
     _tap(bit, "ie1", 10.0)
     at = 10.0
     steps = []
-    while at < 10.3:
+    while at < 10.5:
         at += TICK
         steps += [c for c in _flashes(bit.fires(at))
                   if (c.dev, c.pixel) == ("ie1", 0)]
@@ -569,7 +570,7 @@ def test_the_blink_fades_to_dark_and_lapses_at_the_fades_end():
     assert len(set(blues)) > 5 and blues == sorted(blues, reverse=True)
     assert blues[-1] > 0
     for c in steps:
-        assert c.when + c.duration == pytest.approx(10.2)
+        assert c.when + c.duration == pytest.approx(10.4)
     assert bit.fires(at + TICK) == []
 
 
@@ -578,7 +579,7 @@ def test_a_tap_mid_fade_restarts_the_blink_from_full():
     _tap(bit, "ie1", 10.0)
     bit.fires(10.1)
     again = _flashes(_tap(bit, "ie1", 10.1))
-    assert all(c.rgb == MAGENTA and c.duration == 0.2 for c in again)
+    assert all(c.rgb == MAGENTA and c.duration == 0.4 for c in again)
     assert [c.rgb[2] for c in _flashes(bit.fires(10.1 + TICK))
             if (c.dev, c.pixel) == ("ie1", 0)][0] < 255
 
@@ -603,7 +604,7 @@ def test_each_gesture_is_triggered_and_seen_by_its_own_player_only(
     assert {(c.dev, c.pixel) for c in cues} \
         == {(player, px) for px in range(12)}
     assert all(c.rgb == rgb and c.when == 10.5
-               and c.duration == 0.2 for c in cues)
+               and c.duration == 0.4 for c in cues)
     faded = _flashes(bit.fires(10.5 + 0.1))
     assert faded and {c.dev for c in faded} == {player}
 
@@ -619,7 +620,7 @@ def test_two_players_blink_at_once_each_in_their_own_colour():
 
 
 @pytest.mark.parametrize("started", [False, True])
-def test_a_players_squeeze_is_printed_and_plays_chime_on_its_shroom(started,
+def test_a_players_squeeze_is_printed_and_plays_uuuu_on_its_shroom(started,
                                                                     capsys):
     bit = _trio()
     if started:
@@ -628,7 +629,7 @@ def test_a_players_squeeze_is_printed_and_plays_chime_on_its_shroom(started,
     squeeze = bit.verb_handlers()["squeeze"]
     cues = squeeze("ie3", ["ie3", 10.0], 10.5)
     assert [c for c in cues if isinstance(c, PlayCue)] == [
-        PlayCue("ie3", "chime", "key=75")]
+        PlayCue("ie3", "uuuu", "key=75")]
     assert "squeeze player3 (ie3)" in capsys.readouterr().out
     for dev in ("ie1", "ie2", "ie9"):       # not player3: ignored
         assert squeeze(dev, [dev, 10.0], 10.5) == []
@@ -636,13 +637,13 @@ def test_a_players_squeeze_is_printed_and_plays_chime_on_its_shroom(started,
 
 
 @pytest.mark.parametrize("started", [False, True])
-def test_player2s_swing_plays_glissando_69_on_its_shroom(started, capsys):
+def test_player2s_swing_plays_haaa_69_on_its_shroom(started, capsys):
     bit = _trio()                           # beats1: swings are never judged
     if started:
         _start(bit)
     capsys.readouterr()
     assert [c for c in _swing(bit, "ie2", 10.5) if isinstance(c, PlayCue)] \
-        == [PlayCue("ie2", "glissando", "key=69")]
+        == [PlayCue("ie2", "haaa", "key=69")]
     assert "swing player2 (ie2)" in capsys.readouterr().out
     for dev in ("ie1", "ie3", "ie9"):       # not player2: ignored
         assert _swing(bit, dev, 10.5) == []
@@ -687,15 +688,17 @@ def test_a_tap_from_anything_but_a_shroom_blinks_nothing(dev):
 def test_a_tap_leaves_the_tower_dark_and_the_music_playing():
     bit = _connected()
     _start(bit)
-    assert not [c for c in _tap(bit, "ie1", 10.1) if c.dev == "devtower1"]
+    # Between beats, so no GOOD repaints the bar either.
+    assert not [c for c in _tap(bit, "ie1", 10.0 + 0.75 * BEAT_S + 0.2)
+                if c.dev == "devtower1"]
     assert _note_ons(_run(bit, [], 10.0 + 8 * BEAT_S))
 
 
-# beats1's taps on 0, 1.5 and 3: the call in measure 1, answered in each of
-# measures 2, 3 and 4.
-ANSWERS = (4, 5.5, 7, 8, 9.5, 11, 12, 13.5, 15)
+# beats1's taps on 0, 1.5 and 3, called and answered in the same measure:
+# measures 1 and 2's answer beats, all closed by AFTER_ONE_PASS.
+ANSWERS = (0, 1.5, 3, 4, 5.5, 7)
 CALLS = (0, 1.5, 3)
-AFTER_ONE_PASS = 16.5
+AFTER_ONE_PASS = 8.5
 GRACE_BEATS = 0.020 / BEAT_S
 JUDGE_DELAY_S = 0.200
 
@@ -814,9 +817,9 @@ def test_the_grace_pushes_the_beats_closing_out_too():
     bit = _connected()
     bit.actions()["test"][1](10.0)
     bit._close_answers(_judged(4.6) + 0.060)
-    assert bit._answers_closed == 0
+    assert bit._answers_closed == 3                 # measure 1's
     bit._close_answers(_judged(4.6) + 0.071)
-    assert bit._answers_closed == 1
+    assert bit._answers_closed == 4
 
 
 @pytest.mark.parametrize("error,rating", [
@@ -825,36 +828,42 @@ def test_the_grace_pushes_the_beats_closing_out_too():
     (GRACE_BEATS + 0.59, "BAD"),
 ])
 def test_a_tap_inside_the_bad_window_is_good_or_bad(error, rating):
-    """The first answer beat tapped; the others are MISS."""
-    bit = _play(_connected(), [("ie1", 4 + error)])
-    expected = {"GOOD": 0, "BAD": 0, "MISS": len(ANSWERS) - 1}
+    """Beat 2.5 of measure 2 (grid 5.5), its neighbours 1.5 beats off,
+    tapped; the beats left alone are not rated."""
+    bit = _play(_connected(), [("ie1", 5.5 + error)])
+    expected = {"GOOD": 0, "BAD": 0}
     expected[rating] += 1
     assert bit.ratings("ie1") == expected
 
 
 @pytest.mark.parametrize("error", [-0.61, GRACE_BEATS + 0.61])
-def test_a_tap_past_the_bad_window_takes_no_beat(error, capsys):
-    bit = _play(_connected(), [("ie1", 4 + error)])
-    assert "took no beat" in capsys.readouterr().out
-    assert bit.ratings("ie1") == {"GOOD": 0, "BAD": 0, "MISS": len(ANSWERS)}
+def test_a_tap_past_the_bad_window_takes_no_beat_and_is_bad(error, capsys):
+    bit = _play(_connected(), [("ie1", 5.5 + error)])
+    assert "took no beat, BAD" in capsys.readouterr().out
+    assert bit.ratings("ie1") == {"GOOD": 0, "BAD": 1}
+    assert bit.score("ie1") == 0.0
 
 
-def test_every_beat_with_no_tap_is_a_miss_for_player1_only(capsys):
-    """beats1 asks only for taps, so player2 has no beat to miss."""
+def test_a_beat_with_no_tap_is_not_rated_and_scores_zero(capsys):
+    """No MISS: a beat left alone only scores 0 for player1, and beats1 asks
+    player2 for nothing."""
     bit = _play(_connected(), [])
-    assert bit.ratings("ie1") == {"GOOD": 0, "BAD": 0, "MISS": len(ANSWERS)}
-    assert bit.ratings("ie2") == {"GOOD": 0, "BAD": 0, "MISS": 0}
-    assert "tap player1 (ie1): measure 2 beat 1, MISS" in capsys.readouterr().out
+    assert bit.ratings("ie1") == {"GOOD": 0, "BAD": 0}
+    assert bit.ratings("ie2") == {"GOOD": 0, "BAD": 0}
+    assert bit._owed["ie1"] == len(ANSWERS) and bit.score("ie1") == 0.0
+    assert "MISS" not in capsys.readouterr().out
 
 
-def test_each_beat_is_rated_once_per_player_as_it_closes():
-    taps = ([("ie1", b) for b in ANSWERS[:4]]          # GOOD
-            + [("ie1", b - 0.4) for b in ANSWERS[4:6]]  # BAD
-            + [("ie2", ANSWERS[0])])                    # not player1: ignored
+def test_every_judged_tap_is_good_or_bad():
+    taps = ([("ie1", 4.0)]                  # GOOD
+            + [("ie1", 5.5 - 0.4)]          # BAD: took beat 5.5 too early
+            + [("ie1", 4.1)]                # BAD: its beat already taken
+            + [("ie1", 6.25)]               # BAD: between beats, took none
+            + [("ie2", 4.0)])               # not player1: ignored
     bit = _play(_connected(), taps)
-    assert bit.ratings("ie1") == {"GOOD": 4, "BAD": 2, "MISS": 3}
-    assert bit.ratings("ie2") == {"GOOD": 0, "BAD": 0, "MISS": 0}
-    assert bit.status()["rating ie1"] == "GOOD 4 BAD 2 MISS 3"
+    assert bit.ratings("ie1") == {"GOOD": 1, "BAD": 3}
+    assert bit.ratings("ie2") == {"GOOD": 0, "BAD": 0}
+    assert bit.status()["rating ie1"] == "GOOD 1 BAD 3"
 
 
 def test_a_bad_tap_earns_nothing_and_adds_no_progress():
@@ -881,11 +890,19 @@ def test_the_window_is_in_beats_so_it_follows_the_tempo():
     assert fast.ratings("ie1")["BAD"] == 1
 
 
-@pytest.mark.parametrize("beat", CALLS + (1, 2))
-def test_a_tap_away_from_any_answer_beat_earns_nothing(beat):
-    """Tapping along with the responders' call is not the answer."""
+@pytest.mark.parametrize("beat", CALLS)
+def test_tapping_along_with_the_call_is_the_answer(beat):
+    """The responders' call and the answer share the measure."""
+    bit = _play(_connected(), [("ie1", beat)])
+    assert bit.ratings("ie1") == {"GOOD": 1, "BAD": 0}
+    assert bit.score("ie1") == pytest.approx(1 / len(ANSWERS))
+
+
+@pytest.mark.parametrize("beat", [0.75, 2.25, 6.25])
+def test_a_tap_away_from_every_answer_beat_earns_nothing_and_is_bad(beat):
     bit = _play(_connected(), [("ie1", beat)])
     assert bit.score("ie1") == 0.0
+    assert bit.ratings("ie1") == {"GOOD": 0, "BAD": 1}
 
 
 def test_another_players_tap_neither_scores_nor_counts():
@@ -898,40 +915,41 @@ def test_another_players_tap_neither_scores_nor_counts():
 def test_a_second_tap_cannot_improve_or_repeat_a_beat():
     bit = _play(_connected(), [("ie1", 3.875), ("ie1", 4.0), ("ie1", 4.1)])
     assert bit.score("ie1") == pytest.approx((1 - 0.125 / 0.35) / len(ANSWERS))
+    assert bit.ratings("ie1") == {"GOOD": 1, "BAD": 2}
 
 
 def test_close_beats_half_a_beat_apart_are_scored_separately():
-    """beats4's taps answer on 2 and 2.5 of measure 4."""
-    bit = _play(_connected("beats4"), [("ie1", 13.0), ("ie1", 13.5)])
-    assert bit.ratings("ie1")["GOOD"] == 2
-    taps = sum(1 for _b, g in bit._answers if g == "tap")
+    """beats4's taps answer on 2 and 2.5 of measure 2."""
+    bit = _play(_connected("beats4"), [("ie1", 5.0), ("ie1", 5.5)])
+    assert bit.ratings("ie1") == {"GOOD": 2, "BAD": 0}
+    taps = 2 * sum(1 for _b, g in bit._answers if g == "tap")  # 2 measures
     assert bit._owed["ie1"] == taps
     assert bit.score("ie1") == pytest.approx(2 / taps)
 
 
 def test_the_answer_repeats_on_every_pass_of_the_loop():
-    answers = [("ie1", b + p * LOOP_BEATS) for p in (0, 1) for b in ANSWERS]
-    bit = _play(_connected(), answers, until_beat=LOOP_BEATS + AFTER_ONE_PASS)
+    answers = [("ie1", b + p * LOOP_BEATS) for p in range(4) for b in CALLS]
+    bit = _play(_connected(), answers, until_beat=4 * LOOP_BEATS + 0.5)
     assert bit.score("ie1") == pytest.approx(1.0)
-    assert bit._answers_closed == 2 * len(ANSWERS)
+    assert bit._answers_closed == 4 * len(CALLS)
 
 
 def test_score_is_the_mean_over_closed_beats_only():
-    """Mid-way through the first answer measure, only the closed beats count."""
+    """Early in measure 2, only the closed beats count."""
     bit = _play(_connected(), [("ie1", 4.0)], until_beat=5.2)
-    assert bit._answers_closed == 1
-    assert bit.score("ie1") == pytest.approx(1.0)
+    assert bit._answers_closed == 4
+    assert bit.score("ie1") == pytest.approx(1 / 4)
     at = _when(5.2)
     while at < _when(8.2):
         at += TICK
         bit.fires(at)
-    assert bit._answers_closed == 3
-    assert bit.score("ie1") == pytest.approx(1 / 3)
+    assert bit._answers_closed == 6
+    assert bit.score("ie1") == pytest.approx(1 / 6)
 
 
 def test_an_open_beats_tap_does_not_count_until_it_closes():
     bit = _play(_connected(), [("ie1", 4.0)], until_beat=4.6)
-    assert bit._answers_closed == 0
+    assert bit._answers_closed == 3                 # measure 1's only
     assert bit.score("ie1") == 0.0
 
 
@@ -943,7 +961,7 @@ def test_a_tap_delayed_on_the_wire_still_lands_inside_the_slack():
     while at < _judged(4.25) + 0.03:
         at += TICK
         bit.fires(at)
-    assert bit._answers_closed == 0
+    assert bit._answers_closed == 3                 # measure 1's only
     bit.verb_handlers()["tap"]("ie1", [], _judged(3.875))
     bit._close_answers(at + 1.0)
     assert bit._earned["ie1"] == pytest.approx(1 - 0.125 / 0.35)
@@ -953,23 +971,24 @@ def test_a_tap_arriving_after_its_beat_closed_earns_nothing():
     bit = _connected()
     bit.actions()["test"][1](10.0)
     bit.fires(_when(5.2))
-    assert bit._answers_closed == 1
+    assert bit._answers_closed == 4
     bit.verb_handlers()["tap"]("ie1", [], _judged(4.0))
     bit._close_answers(_when(30.0))
     assert "ie1" not in bit._earned
 
 
 @pytest.mark.parametrize("started", [False, True])
-def test_a_tap_plays_guzheng_on_its_own_shroom_and_nothing_in_the_room(started):
+def test_a_tap_plays_aaah_on_its_own_shroom_and_nothing_in_the_room(started):
     bit = _connected()
     if started:
         _start(bit)
-    # In the call, and in the answer: GOOD on beat 2.5 of measure 2 once
-    # started, so the sine keys' note there, 72.
-    for beat, key in ((1.0, 69), (5.3, 72 if started else 69)):
+    # GOOD on beat 2.5 of measure 2 once started, so the sine keys' note
+    # there, 72; between beats, BAD once started, so 36.
+    for beat, key in ((5.3, 72 if started else 69),
+                      (6.25, 36 if started else 69)):
         cues = _tap(bit, "ie1", _judged(beat))
         assert [c for c in cues if isinstance(c, PlayCue)] == [
-            PlayCue("ie1", "guzheng", f"key={key}")]
+            PlayCue("ie1", "aaah", f"key={key}")]
         assert not [c for c in cues if isinstance(c, MusicCue)]
     assert _tap(bit, "ie2", _judged(1.0)) == []     # not player1
 
@@ -985,7 +1004,7 @@ def test_a_judged_tap_plays_the_sine_keys_note_when_good_and_36_when_bad(
     cues = _tap(bit, "ie1", _judged(4.0 + error))
     assert bit._open_ratings[(4.0, "tap")]["ie1"] == ("GOOD" if error == 0.0 else "BAD")
     assert [c for c in cues if isinstance(c, PlayCue)] == [
-        PlayCue("ie1", "guzheng", key)]
+        PlayCue("ie1", "aaah", key)]
 
 
 @pytest.mark.parametrize("gesture", ["tap", "swing", "squeeze"])
@@ -1014,13 +1033,13 @@ def test_each_call_asks_only_for_the_gestures_not_on_none():
 
 def test_a_chosen_map_is_that_gestures_rhythm_in_every_answer_measure():
     """tap-2-2's taps on 0, 0.5, 1.5, 2, 2.5 and 3.5, swing-2-2's swings on
-    0 and 1.5, answered in measures 2, 3 and 4."""
+    0 and 1.5, answered in the same measure they are called in."""
     bit = _connected()
     assert bit.actions()["tap"][1](9.0, "tap-2-2") == []
     assert bit.actions()["swing"][1](9.0, "swing-2-2") == []
     expected = sorted(
         (m * BEATS_PER_MEASURE + b, g)
-        for m in (1, 2, 3)
+        for m in (0,)
         for g, beats in (("tap", (0, 0.5, 1.5, 2, 2.5, 3.5)),
                          ("swing", (0, 1.5)))
         for b in beats)
@@ -1043,8 +1062,8 @@ def test_maps_sort_by_difficulty_then_variation():
         "swing": ["swing-1-1"], "squeeze": []}
 
 
-@pytest.mark.parametrize("verb, sample", [("swing", "glissando"),
-                                          ("squeeze", "chime")])
+@pytest.mark.parametrize("verb, sample", [("swing", "haaa"),
+                                          ("squeeze", "uuuu")])
 @pytest.mark.parametrize("error, key", [(0.0, "key=60"), (-0.4, "key=36")])
 def test_a_judged_swing_or_squeeze_plays_the_sine_keys_note_or_36(
         verb, sample, error, key):
@@ -1062,31 +1081,31 @@ def test_a_judged_swing_or_squeeze_plays_the_sine_keys_note_or_36(
 
 
 def test_a_gesture_the_beats_does_not_ask_for_is_not_judged():
-    """beats1 asks only for taps: a swing plays its glissando 69, a squeeze
-    its chime 75."""
+    """beats1 asks only for taps: a swing plays its haaa 69, a squeeze
+    its uuuu 75."""
     bit = _trio()
     _start(bit)
     h = bit.verb_handlers()
     assert [c for c in h["swing"]("ie2", [], _judged(4.0))
-            if isinstance(c, PlayCue)] == [PlayCue("ie2", "glissando", "key=69")]
+            if isinstance(c, PlayCue)] == [PlayCue("ie2", "haaa", "key=69")]
     assert [c for c in h["squeeze"]("ie3", [], _judged(4.0))
-            if isinstance(c, PlayCue)] == [PlayCue("ie3", "chime", "key=75")]
+            if isinstance(c, PlayCue)] == [PlayCue("ie3", "uuuu", "key=75")]
     assert not bit._open_ratings
 
 
 def test_each_gesture_of_a_beat_is_rated_for_its_own_player():
     """beats3, each player doing their gesture on beat 1 of measure 2 and
-    nothing else: one GOOD each, the rest of their own gesture's beats MISS,
-    the other gestures' beats not theirs at all."""
+    nothing else: one GOOD each and no BAD, the rest of their own gesture's
+    beats scoring 0 unrated, the other gestures' beats not theirs at all."""
     bit = _trio("beats3")
     _start(bit)
     for verb, dev in (("tap", "ie1"), ("swing", "ie2"), ("squeeze", "ie3")):
         bit.verb_handlers()[verb](dev, [], _judged(4.0))
     bit._close_answers(_when(30.0))
     for verb, dev in (("tap", "ie1"), ("swing", "ie2"), ("squeeze", "ie3")):
-        n = sum(bit.ratings(dev).values())
+        n = bit._owed[dev]
         assert n > 1, dev
-        assert bit.ratings(dev) == {"GOOD": 1, "BAD": 0, "MISS": n - 1}, dev
+        assert bit.ratings(dev) == {"GOOD": 1, "BAD": 0}, dev
         assert bit.score(dev) == pytest.approx(1 / n), dev
 
 
@@ -1188,9 +1207,10 @@ def test_live_stack_a_tap_on_the_beat_scores_through_the_real_stack():
     server.deliver("c1", "/game/tap", "sffi", ["ie1", 0.0, 80.0, 1],
                    timestamp=grid.time_at(4.0) + JUDGE_DELAY_S)
     agent.poll()
-    while gs.bit._answers_closed < 1:
+    while gs.bit._last_closed < (4.0, 0):      # until beat 4's tap closes
         step()
-    assert gs.bit.score("ie1") == pytest.approx(1.0)
+    assert gs.bit._earned["ie1"] == pytest.approx(1.0)
+    assert gs.bit.ratings("ie1") == {"GOOD": 1, "BAD": 0}
 
 
 def test_live_stack_seats_devices_and_plays_through_the_room():
@@ -1279,7 +1299,7 @@ def test_live_stack_starts_with_no_devices_connected():
 
 
 def test_live_stack_paints_the_responders_on_the_towers_frame():
-    """The beats reach devtower1's own 128 px frame through a real GameServer
+    """The beats reach devtower1's own 196 px frame through a real GameServer
     and DeviceLinkAgent: the responder of each beat lit, the bar left dark."""
     pytest.importorskip("luxaeterna")
     from pathlib import Path
@@ -1330,11 +1350,11 @@ def test_live_stack_paints_the_responders_on_the_towers_frame():
             if msg["address"] != "/devtower1/leds":
                 continue
             frame = bytes(msg["args"][0])
-            assert len(frame) == 128 * 3
-            assert not any(frame[:32 * 3])
+            assert len(frame) == (BAR_PIXELS + 4 * 24) * 3
+            assert not any(frame[:BAR_PIXELS * 3])
             lit = set()
             for r in range(4):
-                lo = (32 + r * 24) * 3
+                lo = (BAR_PIXELS + r * 24) * 3
                 pixels = {frame[i:i + 3]
                           for i in range(lo, lo + 24 * 3, 3)}
                 assert len(pixels) == 1, (r, pixels)
@@ -1416,10 +1436,9 @@ def _answer_lines(capsys):
 
 
 def test_judging_prints_each_correct_answer_beat_at_its_o2_time(capsys):
-    bit = _play(_connected(), [], until_beat=AFTER_ONE_PASS)
+    bit = _play(_connected(), [], until_beat=7.9)  # before measure 3
     assert _answer_lines(capsys) == [
-        line for measure, beats in ((2, (4, 5.5, 7)), (3, (8, 9.5, 11)),
-                                    (4, (12, 13.5, 15)))
+        line for measure, beats in ((1, (0, 1.5, 3)), (2, (4, 5.5, 7)))
         for line in (f"====== Judging {measure} Start ======", *(
             f"answer tap measure {measure} beat {b % 4 + 1:g}: "
             f"o2 t={bit._seq.time_at(b) + JUDGE_DELAY_S:.3f} s" for b in beats))]
@@ -1429,7 +1448,7 @@ def test_an_answer_beat_prints_only_once_its_time_arrives(capsys):
     """Lines come beat by beat, not all together when judging starts."""
     bit = _play(_connected(), [], until_beat=6.5)
     lines = _answer_lines(capsys)
-    assert [line.split(":")[0] for line in lines] == [
+    assert [line.split(":")[0] for line in lines][-3:] == [
         "====== Judging 2 Start ======",
         "answer tap measure 2 beat 1",
         "answer tap measure 2 beat 2.5"]
@@ -1445,25 +1464,25 @@ def test_an_answer_beats_print_waits_out_the_cue_horizon(capsys):
     bit.actions()["test"][1](10.0)
     bit.fires(_judged(4.0) + 0.05)
     assert not [line for line in _answer_lines(capsys)
-                if line.startswith("answer")]
+                if line.startswith("answer tap measure 2")]
     bit.fires(_judged(4.0) + 0.07)
     assert _answer_lines(capsys)[-1] == (
         f"answer tap measure 2 beat 1: o2 t={_judged(4.0):.3f} s")
 
 
 def test_answer_beats_keep_printing_on_later_passes(capsys):
-    _play(_connected(), [], until_beat=LOOP_BEATS + 8.0)
+    _play(_connected(), [], until_beat=4 * LOOP_BEATS)
     lines = _answer_lines(capsys)
     assert [line.split(":")[0] for line in lines
-            if "measure 6" in line] == [
-        "answer tap measure 6 beat 1", "answer tap measure 6 beat 2.5",
-        "answer tap measure 6 beat 4"]
+            if "measure 4" in line] == [
+        "answer tap measure 4 beat 1", "answer tap measure 4 beat 2.5",
+        "answer tap measure 4 beat 4"]
 
 
 def _bar_paint(cues, dev="devtower1"):
     """pixel -> W level, for the bar pixels painted on `dev`."""
     return {c.pixel: c.rgb[3] for c in cues
-            if isinstance(c, PixelFlashCue) and c.dev == dev and c.pixel < 32}
+            if isinstance(c, PixelFlashCue) and c.dev == dev and c.pixel < BAR_PIXELS}
 
 
 def _judged_tap(bit, beat, dev="ie1", error=0.0):
@@ -1529,13 +1548,13 @@ def test_progress_stops_at_fifty_and_paints_no_more():
 
 @pytest.mark.parametrize("progress,lit", [
     (0, {}),
-    (1, {0: 82, 1: 82}),
-    (25, {px: 255 for px in range(16)}),
-    (50, {px: 255 for px in range(32)}),
+    (1, {0: 255, 1: 255}),
+    (25, {px: 255 for px in range(50)}),
+    (50, {px: 255 for px in range(100)}),
 ])
-def test_the_bar_fills_from_the_bottom_in_two_led_lights(progress, lit):
+def test_the_bar_fills_from_the_bottom_two_leds_a_point(progress, lit):
     from bits.beats.beats_bit import bar_light_value
-    painted = {px: bar_light_value(px // 2, progress) for px in range(32)}
+    painted = {px: bar_light_value(px, progress) for px in range(BAR_PIXELS)}
     assert {px: v for px, v in painted.items() if v} == lit
 
 
@@ -1543,7 +1562,7 @@ def test_a_scoring_tap_paints_the_bar_at_once_and_blinks_too():
     bit = _connected()
     _start(bit)
     cues = _judged_tap(bit, 4.0)
-    assert _bar_paint(cues) == {0: 82, 1: 82}
+    assert _bar_paint(cues) == {0: 255, 1: 255}
     assert {c.dev for c in cues} == {"devtower1", "ie1"}
     assert {c.when for c in cues if c.dev == "devtower1"} == {_judged(4.0)}
 
@@ -1575,7 +1594,7 @@ def test_a_tower_joining_late_gets_the_bar_on_the_next_renewal():
     _judged_tap(bit, 4.0)
     bit.fires(_judged(4.0))
     bit.on_join("devtower1", "tower")
-    assert _bar_paint(bit.fires(_judged(4.0) + 0.6)) == {0: 82, 1: 82}
+    assert _bar_paint(bit.fires(_judged(4.0) + 0.6)) == {0: 255, 1: 255}
 
 
 # -- the game (Start) ---------------------------------------------------------
@@ -1584,42 +1603,55 @@ GAME_END_BEAT = 80 * BEATS_PER_MEASURE
 OWNER = {"tap": "ie1", "swing": "ie2", "squeeze": "ie3"}
 
 
-def _run_game(bit, answers=lambda rnd, i, gesture: True,
-              until_beat=GAME_END_BEAT + 8, t0=10.0, seed=1):
+def _run_game(bit, answers=lambda measure, i, gesture: True,
+              until_beat=GAME_END_BEAT + 8, t0=10.0, seed=1, extra=()):
     """Start the game at t0 with ie1, ie2 and ie3 seated, and tick to
-    `until_beat`. Each round's i-th answer beat for `gesture` is answered
-    dead on by its player when answers(round, i, gesture) says so."""
+    `until_beat`. Each measure's i-th answer beat for `gesture` (measures
+    from 0) is answered dead on by its player when answers(measure, i,
+    gesture) says so; each (grid beat, gesture) of `extra` is made by that
+    gesture's player at that beat too."""
     bit._rng.seed(seed)
     out = bit.actions()["start"][1](t0)
     done = set()
+    pending = sorted(extra)
     at = t0
     while at < _when(until_beat, t0):
         at += TICK
-        for rnd, call in list(bit._round_calls.items()):
+        for measure, call in list(bit._measure_calls.items()):
             for i, (beat, gesture) in enumerate(bit._layout(call)[1]):
-                target = rnd * LOOP_BEATS + beat
+                target = measure * LOOP_BEATS + beat
                 when = _judged(target, t0)
-                if (rnd, i) in done or when > at:
+                if (measure, i) in done or when > at:
                     continue
-                done.add((rnd, i))
-                if answers(rnd, i, gesture):
+                done.add((measure, i))
+                if answers(measure, i, gesture):
                     out += bit.verb_handlers()[gesture](
                         OWNER[gesture], [], when)
+        while pending and _judged(pending[0][0], t0) <= at:
+            beat, gesture = pending.pop(0)
+            out += bit.verb_handlers()[gesture](
+                OWNER[gesture], [], _judged(beat, t0))
         out += bit.fires(at)
     return out
 
 
 def _calls(bit):
-    return [bit._round_calls[r] for r in sorted(bit._round_calls)]
+    """Each measure's call, in order."""
+    return [bit._measure_calls[m] for m in sorted(bit._measure_calls)]
+
+
+TAP_LEVEL, SWING_LEVEL = {"tap": "tap-1-1"}, {"swing": "swing-1-1"}
 
 
 def test_test_loops_the_dropdowns_call_and_start_runs_the_game():
     test, game = _trio(), _trio()
     _start(test)
-    assert "stage" not in test.status() and "round" not in test.status()
+    assert "stage" not in test.status() and "level" not in test.status()
     assert game.actions()["start"][1](10.0) != "already started"
     assert game.status()["stage"] == 1
-    assert game.status()["round"] == "1/20"
+    assert game.status()["level"] == 1
+    assert game.status()["level right"] == "0/2"
+    assert game.status()["measure"] == "1/80"
     assert (game.status()["tap"], game.status()["swing"],
             game.status()["squeeze"]) == ("tap-1-1", "none", "none")
     assert game.actions()["test"][1](11.0) == "already started"
@@ -1631,8 +1663,8 @@ def test_the_game_is_eighty_measures_then_everything_stops():
     cues = _run_game(bit)
     end = _when(GAME_END_BEAT)
     assert bit.status()["state"] == "over"
-    assert bit.status()["round"] == "20/20"
-    assert len(bit._round_calls) == 20
+    assert bit.status()["measure"] == "80/80"
+    assert len(bit._measure_calls) == 80
     assert bit._measures_begun == 80
     # The music stops at the end: every track purged, nothing after.
     purged = [c for c in cues if type(c).__name__ == "MusicPurge"]
@@ -1640,75 +1672,140 @@ def test_the_game_is_eighty_measures_then_everything_stops():
     later = _run(bit, [], _when(GAME_END_BEAT + 40))
     assert not _note_ons(later)
     assert not [c for c in later if isinstance(c, PixelFlashCue)
-                and c.dev == "devtower1" and c.pixel >= 32]
+                and c.dev == "devtower1" and c.pixel >= BAR_PIXELS]
 
 
-def test_eighty_measures_at_130_bpm_is_about_two_and_a_half_minutes():
-    assert GAME_END_BEAT * BEAT_S == pytest.approx(147.69, abs=0.01)
+def test_a_tap_after_the_game_is_over_is_not_judged():
+    bit = _trio()
+    _run_game(bit)
+    ratings = bit.ratings("ie1")
+    cues = _tap(bit, "ie1", _judged(GAME_END_BEAT + 8.75))
+    assert [c for c in cues if isinstance(c, PlayCue)] == [
+        PlayCue("ie1", "aaah", "key=69")]
+    assert bit.ratings("ie1") == ratings
+
+
+def test_eighty_measures_at_90_bpm_is_about_three_and_a_half_minutes():
+    assert GAME_END_BEAT * BEAT_S == pytest.approx(213.33, abs=0.01)
 
 
 def test_stage_one_teaches_tap_then_swing_then_squeeze():
+    """Played perfectly, each level takes its two right measures."""
     bit = _trio()
-    _run_game(bit, until_beat=4 * LOOP_BEATS + 1)
-    calls = _calls(bit)
-    assert calls[:3] == [{"tap": "tap-1-1"}, {"swing": "swing-1-1"},
-                         {"squeeze": "squeeze-1-1"}]
-    assert set(calls[3]) == {"tap", "swing", "squeeze"}
+    _run_game(bit, until_beat=6 * LOOP_BEATS + 1)
+    assert bit._level_calls[:3] == [TAP_LEVEL, SWING_LEVEL,
+                                    {"squeeze": "squeeze-1-1"}]
+    assert _calls(bit)[:6] == [TAP_LEVEL] * 2 + [SWING_LEVEL] * 2 + [
+        {"squeeze": "squeeze-1-1"}] * 2
+    assert len(bit._level_calls[3]) == 2
     assert bit.status()["stage"] == 2
 
 
-def test_a_failed_round_plays_the_same_call_again():
-    """player1 misses the first two rounds of tap-1-1, then gets it."""
+def test_a_level_plays_its_call_until_two_measures_are_right():
+    """player1 taps nothing in the first two measures of tap-1-1, then
+    gets two right."""
     bit = _trio()
-    _run_game(bit, answers=lambda rnd, i, g: rnd >= 2,
+    _run_game(bit, answers=lambda m, i, g: m >= 2,
+              until_beat=5 * LOOP_BEATS + 1)
+    assert _calls(bit)[:5] == [TAP_LEVEL] * 4 + [SWING_LEVEL]
+
+
+def test_the_two_right_measures_need_not_be_in_a_row():
+    bit = _trio()
+    _run_game(bit, answers=lambda m, i, g: m in (0, 2),
               until_beat=4 * LOOP_BEATS + 1)
-    assert _calls(bit)[:4] == [{"tap": "tap-1-1"}] * 3 + [
-        {"swing": "swing-1-1"}]
+    assert _calls(bit)[:4] == [TAP_LEVEL] * 3 + [SWING_LEVEL]
 
 
-@pytest.mark.parametrize("good, passes", [(5, True), (4, False)])
-def test_a_round_needs_more_than_half_its_beats_good(good, passes):
-    """tap-1-1 asks for 9 taps a round (3 beats in each answer measure)."""
+@pytest.mark.parametrize("good", [0, 1, 2])
+def test_a_measure_is_right_only_with_every_beat_good(good):
+    """tap-1-1 asks for 3 taps a measure: fewer GOOD, never right."""
     bit = _trio()
-    _run_game(bit, answers=lambda rnd, i, g: rnd > 0 or i < good,
-              until_beat=LOOP_BEATS + 1)
-    assert len(bit._layout({"tap": "tap-1-1"})[1]) == 9
-    assert _calls(bit)[1] == ({"swing": "swing-1-1"} if passes
-                              else {"tap": "tap-1-1"})
+    _run_game(bit, answers=lambda m, i, g: i < good,
+              until_beat=4 * LOOP_BEATS + 1)
+    assert len(bit._layout(TAP_LEVEL)[1]) == 3
+    assert _calls(bit)[:4] == [TAP_LEVEL] * 4
+    assert bit.status()["level right"] == "0/2"
 
 
-def test_stage_two_picks_difficulty_one_until_five_passes_then_stage_three():
+def test_one_bad_gesture_keeps_a_measure_from_being_right():
+    """Every beat GOOD in each measure, but a stray tap between beats in
+    the first two: only measures 3 and 4 are right."""
     bit = _trio()
-    _run_game(bit)
-    calls = _calls(bit)
-    stage2, stage3 = calls[3:8], calls[8:]
+    _run_game(bit, extra=[(0.75, "tap"), (4.75, "tap")],
+              until_beat=5 * LOOP_BEATS + 1)
+    assert bit.ratings("ie1")["BAD"] == 2
+    assert _calls(bit)[:5] == [TAP_LEVEL] * 4 + [SWING_LEVEL]
+
+
+def test_a_gesture_the_level_does_not_ask_for_spoils_nothing():
+    """player2's swing in tap-1-1 is not judged, so not BAD."""
+    bit = _trio()
+    _run_game(bit, extra=[(0.75, "swing"), (4.75, "swing")],
+              until_beat=2 * LOOP_BEATS + 1)
+    assert bit.ratings("ie2")["BAD"] == 0
+    assert _calls(bit)[:3] == [TAP_LEVEL] * 2 + [SWING_LEVEL]
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_the_random_stages_pair_then_trio_then_harder_trio(seed):
+    """Stage 2: two gestures at difficulty 1 for 5 levels; stage 3: all
+    three at difficulty 1 for 5 levels; stage 4: all three, difficulty 1
+    or 2, to the end."""
+    bit = _trio()
+    _run_game(bit, seed=seed)
+    levels = bit._level_calls
+    assert len(levels) == 40                # 80 measures, 2 each
+    stage2, stage3, stage4 = levels[3:8], levels[8:13], levels[13:]
     for call in stage2:
-        assert set(call) == {"tap", "swing", "squeeze"}
+        assert len(call) == 2
         assert all(m.split("-")[1] == "1" for m in call.values()), call
     for call in stage3:
         assert set(call) == {"tap", "swing", "squeeze"}
+        assert all(m.split("-")[1] == "1" for m in call.values()), call
+    for call in stage4:
+        assert set(call) == {"tap", "swing", "squeeze"}
         assert all(m.split("-")[1] in ("1", "2") for m in call.values())
-    # every pass picks a different call
-    for before, after in zip(calls[3:], calls[4:]):
+    # every level picks a different call
+    for before, after in zip(levels[3:], levels[4:]):
         assert before != after
-    assert any(m.split("-")[1] == "2" for c in stage3 for m in c.values())
-    assert bit.status()["stage"] == 3
+    assert bit.status()["stage"] == 4
 
 
-def test_in_stages_two_and_three_every_player_must_pass():
-    """After stage 1, player3 squeezes nothing: the stage 2 call repeats."""
+def test_stage_two_picks_every_pair_of_gestures():
     bit = _trio()
-    _run_game(bit, answers=lambda rnd, i, g: rnd < 3 or g != "squeeze")
-    calls = _calls(bit)
-    assert all(c == calls[3] for c in calls[3:])
+    pairs = {frozenset(bit._random_call(2, None)) for _ in range(200)}
+    assert pairs == {frozenset(p) for p in (("tap", "swing"),
+                                            ("tap", "squeeze"),
+                                            ("swing", "squeeze"))}
+
+
+def test_stage_four_reaches_difficulty_two():
+    bit = _trio()
+    assert any(m.split("-")[1] == "2"
+               for _ in range(50) for m in bit._random_call(4, None).values())
+
+
+def test_in_the_random_stages_every_asked_player_must_pass():
+    """After stage 1, player3 squeezes nothing: once a level asks for a
+    squeeze it repeats to the end, still in stage 2."""
+    bit = _trio()
+    _run_game(bit, answers=lambda m, i, g: m < 6 or g != "squeeze")
+    levels, calls = bit._level_calls, _calls(bit)
+    assert "squeeze" in levels[-1]
+    assert all("squeeze" not in c for c in levels[3:-1])
+    first = calls.index(levels[-1], 6)
+    assert all(c == levels[-1] for c in calls[first:])
+    assert all(len(c) == 2 for c in levels[3:])
     assert bit.status()["stage"] == 2
 
 
-def test_the_dropdowns_and_status_show_the_rounds_call():
+def test_the_dropdowns_and_status_show_the_levels_call():
     bit = _trio()
-    _run_game(bit, until_beat=LOOP_BEATS + 1)
+    _run_game(bit, until_beat=2 * LOOP_BEATS + 1)
     status = bit.status()
     assert (status["tap"], status["swing"], status["squeeze"]) == (
         "none", "swing-1-1", "none")
-    assert status["stage"] == 1 and status["round"] == "2/20"
+    assert status["stage"] == 1 and status["level"] == 2
+    assert status["level right"] == "0/2" and status["measure"] == "3/80"
     assert bit.actions()["swing"][3] == "swing-1-1"
