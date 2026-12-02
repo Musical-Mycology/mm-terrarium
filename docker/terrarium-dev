@@ -15,6 +15,7 @@ TD_WSLG_DIR="${TD_WSLG_DIR:-/mnt/wslg}"
 TD_PULSE_SERVER="${TD_PULSE_SERVER:-}"
 TD_RUNS_DIR="${TD_RUNS_DIR:-$HOME/terrarium-runs}"
 TD_UNAME="${TD_UNAME:-$(uname -s)}"
+TD_APPARMOR_FLAG="${TD_APPARMOR_FLAG:-/sys/module/apparmor/parameters/enabled}"
 LABEL="mm.terrarium-dev=1"
 
 die()  { echo "terrarium-dev: $*" >&2; exit 1; }
@@ -178,6 +179,14 @@ build_run_args() {
     args+=(--network host --label "$LABEL"
            -v "$TD_DBUS_SOCKET:/run/dbus/system_bus_socket"
            -v "$TD_AVAHI_DIR:/run/avahi-daemon")
+    # On native Linux with AppArmor (Ubuntu), Docker's docker-default profile
+    # denies every system D-Bus call, so Arco's Avahi client fails with
+    # "Access denied", Arco never advertises, and Control times out with
+    # "never connected". WSL2 has no AppArmor, so this is a no-op there.
+    if [ "$TD_UNAME" = Linux ] &&
+       [ "$(cat "$TD_APPARMOR_FLAG" 2>/dev/null)" = Y ]; then
+      args+=(--security-opt apparmor=unconfined)
+    fi
     case "$audio" in
       wslg)   args+=(-v "$TD_WSLG_DIR:/mnt/wslg" -e PULSE_SERVER=unix:/mnt/wslg/PulseServer) ;;
       native) args+=(-v "$XDG_RUNTIME_DIR/pulse/native:/run/pulse/native" -e PULSE_SERVER=unix:/run/pulse/native) ;;

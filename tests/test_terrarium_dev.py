@@ -43,6 +43,9 @@ def h(tmp_path):
         "TD_WSLG_DIR": str(wslg),
         "TD_RUNS_DIR": str(tmp_path / "runs"),
         "TD_UNAME": "Linux",
+        # A WSL2-like host by default: no AppArmor. Hermetic, whatever the
+        # machine running the tests has in /sys.
+        "TD_APPARMOR_FLAG": str(tmp_path / "no-apparmor"),
         "FAKE_DOCKER_LOG": str(tmp_path / "docker.log"),
         "FAKE_DOCKER_RM_LOG": str(tmp_path / "docker-rm.log"),
     }
@@ -107,6 +110,35 @@ def test_run_uses_host_network_label_user_and_host_avahi(h):
     vols = pairs(argv, "-v")
     assert f"{h.dbus}:/run/dbus/system_bus_socket" in vols
     assert f"{h.avahi}:/run/avahi-daemon" in vols
+
+
+def test_run_leaves_apparmor_alone_without_it(h):
+    # WSL2 (and any Linux without AppArmor): the flag file is absent.
+    launch(h, "run")
+    assert "--security-opt" not in run_call(h)
+
+
+def test_run_leaves_apparmor_alone_when_it_is_off(h):
+    flag = h.tmp / "apparmor-enabled"
+    flag.write_text("N\n")
+    launch(h, "run", TD_APPARMOR_FLAG=str(flag))
+    assert "--security-opt" not in run_call(h)
+
+
+def test_run_unconfines_apparmor_so_arco_reaches_avahi(h):
+    # Native Ubuntu: docker-default denies system D-Bus, so Arco's Avahi
+    # client gets "Access denied" and never advertises.
+    flag = h.tmp / "apparmor-enabled"
+    flag.write_text("Y\n")
+    launch(h, "run", TD_APPARMOR_FLAG=str(flag))
+    assert pairs(run_call(h), "--security-opt") == ["apparmor=unconfined"]
+
+
+def test_test_command_does_not_touch_apparmor(h):
+    flag = h.tmp / "apparmor-enabled"
+    flag.write_text("Y\n")
+    launch(h, "test", TD_APPARMOR_FLAG=str(flag))
+    assert "--security-opt" not in run_call(h)
 
 
 def test_run_wires_wslg_audio(h):
