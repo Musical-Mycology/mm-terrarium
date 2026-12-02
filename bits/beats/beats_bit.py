@@ -147,8 +147,8 @@ swing-1-1 alone, then squeeze-1-1 alone. Stage 1 asks for two random
 gestures at once, each a random map of difficulty 1, with a fresh random
 pick (of both the gestures and the maps) for each level, until
 STAGE_LEVELS[1] (5) levels are passed. Stage 2 asks for all three gestures
-at once, each a random map of difficulty 1, until STAGE_LEVELS[2] (5)
-levels. Stage 3 is the same with maps of difficulty 1 or 2, and lasts until
+at once, each a random map of difficulty 1 or 2, until STAGE_LEVELS[2] (5)
+levels. Stage 3 is the same with maps of difficulty 1 to 3, and lasts until
 the game ends. Each measure's call is decided as soon as a GOOD gesture on
 its first beat could be judged, TAP_WINDOW_BEATS before that beat (with
 JUDGE_DELAY_S's slide), so a late gesture on the last half beat of the
@@ -271,7 +271,7 @@ STAGE0_CALLS = ({TAP: "tap-1-1"}, {SWING: "swing-1-1"},
 # the hardest difficulty its maps are picked from, and the levels it takes
 # to move on to the next stage (the last lasts until the game ends).
 STAGE_GESTURES = {1: 2, 2: 3, 3: 3}
-STAGE_DIFFICULTY = {1: 1, 2: 1, 3: 2}
+STAGE_DIFFICULTY = {1: 1, 2: 2, 3: 3}
 STAGE_LEVELS = {1: 5, 2: 5}
 LAST_STAGE = max(STAGE_GESTURES)
 # Each stage's music, one of MUSICS.

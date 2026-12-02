@@ -2582,8 +2582,8 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   a level each; then the random stages (`_random_call`), a different call
   for each level, each asking for `STAGE_GESTURES` gestures from maps up to
   `STAGE_DIFFICULTY` for `STAGE_LEVELS` levels: stage 1 two random gestures,
-  difficulty 1, for 5 levels; stage 2 all three, difficulty 1, for 5 levels;
-  stage 3 all three from difficulty 1 and 2 until the end. The measure's call
+  difficulty 1, for 5 levels; stage 2 all three, difficulty 1 or 2, for 5
+  levels; stage 3 all three from difficulty 1 to 3 until the end. The measure's call
   shows on the dropdowns, and `stage`, `level`, `level right` and `measure`
   in `status()`. Each answer beat is judged for its own gesture. A judged gesture plays, when GOOD,
   the key music0's Melody Keys has sounding at the answer beat it took (`good_key`,

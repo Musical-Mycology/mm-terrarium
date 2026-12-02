@@ -98,12 +98,12 @@ def test_console_dropdowns_choose_each_player_music_and_beats_then_start():
         "player1": (["ie1"], "ie1"), "player2": (["ie1"], None),
         "player3": (["ie1"], None),
         "music": (["music0", "music1", "music2", "music3"], "music0"),
-        "tap": (["none", "tap-1-1", "tap-1-2", "tap-2-1", "tap-2-2"],
+        "tap": (["none", "tap-1-1", "tap-2-1", "tap-3-1", "tap-3-2"],
                 "tap-1-1"),
         "swing": (["none", "swing-1-1", "swing-1-2", "swing-2-1",
-                   "swing-2-2"], "swing-1-1"),
-        "squeeze": (["none", "squeeze-1-1", "squeeze-1-2", "squeeze-2-1",
-                     "squeeze-2-2"], "squeeze-1-1"),
+                   "swing-3-1", "swing-3-2"], "swing-1-1"),
+        "squeeze": (["none", "squeeze-1-1", "squeeze-2-1", "squeeze-2-2",
+                     "squeeze-3-1"], "squeeze-1-1"),
         "test": (), "start": ()}
 
 
@@ -1065,7 +1065,7 @@ def test_a_judged_tap_plays_the_melody_keys_note_when_good_and_36_when_bad(
 def test_each_gesture_dropdown_picks_any_of_its_maps_until_start(gesture):
     bit = _connected()
     pick = bit.actions()[gesture][1]
-    for name in (f"{gesture}-2-2", "none", f"{gesture}-1-2"):
+    for name in (f"{gesture}-3-1", "none", f"{gesture}-2-1"):
         assert pick(9.0, name) == []
         assert bit.actions()[gesture][3] == name
         assert bit.status()[gesture] == name
@@ -1074,7 +1074,7 @@ def test_each_gesture_dropdown_picks_any_of_its_maps_until_start(gesture):
     assert pick(9.0, other) == f"unknown {gesture} map {other!r}"
     _start(bit)
     assert pick(11.0, f"{gesture}-1-1") == "already started"
-    assert bit.status()[gesture] == f"{gesture}-1-2"
+    assert bit.status()[gesture] == f"{gesture}-2-1"
 
 
 def test_each_call_asks_only_for_the_gestures_not_on_none():
@@ -1086,16 +1086,16 @@ def test_each_call_asks_only_for_the_gestures_not_on_none():
 
 
 def test_a_chosen_map_is_that_gestures_rhythm_in_every_answer_measure():
-    """tap-2-2's taps on 0, 0.5, 1.5, 2, 2.5 and 3.5, swing-2-2's swings on
-    0 and 1.5, answered in the same measure they are called in."""
+    """tap-3-2's taps on 0, 0.5, 1.5, 2 and 2.5, swing-3-1's swings on
+    0, 1.5 and 3, answered in the same measure they are called in."""
     bit = _connected()
-    assert bit.actions()["tap"][1](9.0, "tap-2-2") == []
-    assert bit.actions()["swing"][1](9.0, "swing-2-2") == []
+    assert bit.actions()["tap"][1](9.0, "tap-3-2") == []
+    assert bit.actions()["swing"][1](9.0, "swing-3-1") == []
     expected = sorted(
         (m * BEATS_PER_MEASURE + b, g)
         for m in (0,)
-        for g, beats in (("tap", (0, 0.5, 1.5, 2, 2.5, 3.5)),
-                         ("swing", (0, 1.5)))
+        for g, beats in (("tap", (0, 0.5, 1.5, 2, 2.5)),
+                         ("swing", (0, 1.5, 3)))
         for b in beats)
     assert sorted(bit._answers) == expected
 
@@ -1809,8 +1809,8 @@ def test_a_gesture_the_level_does_not_ask_for_spoils_nothing():
 @pytest.mark.parametrize("seed", range(5))
 def test_the_random_stages_pair_then_trio_then_harder_trio(seed):
     """Stage 1: two gestures at difficulty 1 for 5 levels; stage 2: all
-    three at difficulty 1 for 5 levels; stage 3: all three, difficulty 1
-    or 2, to the end."""
+    three at difficulty 1 or 2 for 5 levels; stage 3: all three, difficulty
+    1 to 3, to the end."""
     bit = _trio()
     _run_game(bit, seed=seed)
     levels = bit._level_calls
@@ -1821,10 +1821,11 @@ def test_the_random_stages_pair_then_trio_then_harder_trio(seed):
         assert all(m.split("-")[1] == "1" for m in call.values()), call
     for call in stage2:
         assert set(call) == {"tap", "swing", "squeeze"}
-        assert all(m.split("-")[1] == "1" for m in call.values()), call
+        assert all(m.split("-")[1] in ("1", "2") for m in call.values()), call
     for call in stage3:
         assert set(call) == {"tap", "swing", "squeeze"}
-        assert all(m.split("-")[1] in ("1", "2") for m in call.values())
+        assert all(m.split("-")[1] in ("1", "2", "3")
+                   for m in call.values())
     # every level picks a different call
     for before, after in zip(levels[3:], levels[4:]):
         assert before != after
@@ -1839,10 +1840,13 @@ def test_stage_one_picks_every_pair_of_gestures():
                                             ("swing", "squeeze"))}
 
 
-def test_stage_three_reaches_difficulty_two():
+@pytest.mark.parametrize("stage", [2, 3])
+def test_each_random_stage_reaches_its_own_difficulty(stage):
+    """Stage 2's calls reach difficulty 2 and stage 3's difficulty 3."""
     bit = _trio()
-    assert any(m.split("-")[1] == "2"
-               for _ in range(50) for m in bit._random_call(3, None).values())
+    assert any(m.split("-")[1] == str(stage)
+               for _ in range(50)
+               for m in bit._random_call(stage, None).values())
 
 
 def test_in_the_random_stages_every_asked_player_must_pass():
