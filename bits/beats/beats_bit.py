@@ -17,11 +17,20 @@ reconnect, but its taps do nothing and it neither blinks nor scores. The
 players are fixed once Start is pressed, since a score is a mean over every
 answer beat since Start.
 
-The Console's Music dropdown (Bit.actions) chooses what plays, one of MUSICS,
-music1 until picked, until Start fixes it. The Start button brings in every track of the music together,
-and each loops on the shared grid until the Bit is unloaded, however many of
-those devices are connected. Each track repeats at its own length, all on
-Start's beat 0. A MusicCue is Room audio only (DeviceLinkAgent._on_music_cue), so the
+The Console's Music dropdown (Bit.actions) chooses what Test plays, one of
+MUSICS, music0 until picked, until Test or Start fixes it. Test brings in every
+track of that music together, and each loops on the shared grid until the Bit
+is unloaded, however many of those devices are connected. The game (Start)
+picks its own: STAGE_MUSICS[stage], music0 in stage 0 up to music3 in stage 3.
+A stage's music comes in on the downbeat of the stage's first measure (or as
+soon after as the stage is decided), and only the tracks it does not share
+with the last stage's are swapped. Each music has its own baseline, melody
+keys and support, which a stage change swaps, but the drums are additive: a
+music carries every earlier music's drums too, so music1's kick, once in at
+stage 1, plays on unbroken to the end, music2's hats join it from stage 2
+and music3's Elektrokit from stage 3. Each track repeats at its own length,
+all on Start's beat 0, so a music that comes in mid-loop starts where its
+loop has got to (Sequencer.enable chases its held notes). A MusicCue is Room audio only (DeviceLinkAgent._on_music_cue), so the
 music sounds from the MIDITEST Room's flsyn, not from the devtower's own
 speaker. Its parts are the same whichever music is chosen (PART_PROGRAMS),
 since the Room's instruments are fixed when the Bit loads: the files carry no
@@ -85,7 +94,7 @@ draws no "unknown verb" error back to the device.
 Every recognized gesture sounds on that player's own tuneshroom as a PlayCue,
 sent to the device as /<dev>/play <sample> "key=<key>": the key follows the
 judgment and the sample the gesture. Judged GOOD it is the key
-GOOD_KEY_TRACK (music1's Basic Sine Keys) has sounding at the answer beat it
+GOOD_KEY_TRACK (music0's Melody Keys) has sounding at the answer beat it
 took (good_key), so a run of GOOD gestures plays the keys' line, a tap on
 TAP_SAMPLE, a swing on SWING_SAMPLE and a squeeze on SQUEEZE_SAMPLE; judged
 BAD, any gesture plays BAD_SAMPLE at BAD_TAP_KEY. Not judged (before Start, or taking no beat), a tap plays
@@ -132,14 +141,14 @@ gesture's player and nobody made a BAD gesture in it: a beat left alone, or
 one stray gesture, keeps it from being right. A gesture that took no beat
 counts in the measure its moment falls in. The game picks each measure's
 call itself, shown on the dropdowns, and status() shows the stage, the
-level, its right measures and the measure. Stage 1 teaches the signals one
-gesture at a time (STAGE1_CALLS), a level each: tap-1-1 alone, then
-swing-1-1 alone, then squeeze-1-1 alone. Stage 2 asks for two random
+level, its right measures and the measure. Stage 0 teaches the signals one
+gesture at a time (STAGE0_CALLS), a level each: tap-1-1 alone, then
+swing-1-1 alone, then squeeze-1-1 alone. Stage 1 asks for two random
 gestures at once, each a random map of difficulty 1, with a fresh random
 pick (of both the gestures and the maps) for each level, until
-STAGE_LEVELS[2] (5) levels are passed. Stage 3 asks for all three gestures
-at once, each a random map of difficulty 1, until STAGE_LEVELS[3] (5)
-levels. Stage 4 is the same with maps of difficulty 1 or 2, and lasts until
+STAGE_LEVELS[1] (5) levels are passed. Stage 2 asks for all three gestures
+at once, each a random map of difficulty 1, until STAGE_LEVELS[2] (5)
+levels. Stage 3 is the same with maps of difficulty 1 or 2, and lasts until
 the game ends. Each measure's call is decided as soon as a GOOD gesture on
 its first beat could be judged, TAP_WINDOW_BEATS before that beat (with
 JUDGE_DELAY_S's slide), so a late gesture on the last half beat of the
@@ -185,10 +194,10 @@ SUB_BASS_PART = 2
 BASS_PART = 3
 # General MIDI programs, numbered from 0, or None for the drum kit, chosen
 # from the files' names.
-PART_PROGRAMS = (4,             # electric piano 1, for "Basic Sine Keys"
-                 None,          # the drum kit, for "Thicket Kit"
-                 38,            # synth bass 1, for "808 Pure"
-                 39)            # synth bass 2, for "Abel Bass"
+PART_PROGRAMS = (4,             # electric piano 1, for "Melody Keys"
+                 None,          # the drum kit, for every "Drum"
+                 38,            # synth bass 1, for "Baseline" (808 Pure)
+                 39)            # synth bass 2, for "Support" (Abel Bass)
 
 
 class Track(NamedTuple):
@@ -200,15 +209,33 @@ class Track(NamedTuple):
     loop_beats: float | None = None
 
 
-# The Console's music choices, the first until picked. Every track of the
-# chosen music comes in together at Start. The asset names are bit.toml's
-# [assets]. music1's files each end on a note at beat 32 that restarts the
-# loop, which loop_beats drops (otherwise the loop would round up to 36 or 40).
+# The musics: the Console's choices for Test, the first until picked, and
+# each stage's in the game (STAGE_MUSICS). Every track of a music comes in
+# together. The asset names are bit.toml's [assets]. Most files end on a note
+# at beat 32 that restarts the loop, which loop_beats drops (otherwise the loop
+# would round up to 36 or 40); the Elektrokit is a one-measure loop of its own.
+# Each music's baseline, keys and support are its own, but its drums are
+# additive: each drum Track is one shared by every later music, so a stage
+# change leaves the drums already in playing and only adds its own.
+LOOP = 32.0
+KICK = Track("kick", DRUM_PART, loop_beats=LOOP)
+HATS = Track("hats", DRUM_PART, loop_beats=LOOP)
+ELEKTROKIT = Track("elektrokit", DRUM_PART)
+
+
+def _music(n: int, *drums: Track) -> tuple[Track, ...]:
+    """musicN: its baseline, melody keys and support, then `drums`."""
+    return (Track(f"baseline{n}", SUB_BASS_PART, loop_beats=LOOP),
+            Track(f"keys{n}", KEYS_PART, loop_beats=LOOP),
+            Track(f"support{n}", BASS_PART, loop_beats=LOOP),
+            *drums)
+
+
 MUSICS = {
-    "music1": (Track("sub_808", SUB_BASS_PART, loop_beats=32.0),
-               Track("abel_bass", BASS_PART, loop_beats=32.0),
-               Track("sine_keys", KEYS_PART, loop_beats=32.0),
-               Track("thicket_kit", DRUM_PART, loop_beats=32.0)),
+    "music0": _music(0),
+    "music1": _music(1, KICK),
+    "music2": _music(2, KICK, HATS),
+    "music3": _music(3, KICK, HATS, ELEKTROKIT),
 }
 
 BEATS_PER_MEASURE = 4
@@ -237,16 +264,18 @@ GAME_CYCLES = GAME_MEASURES * BEATS_PER_MEASURE // CYCLE_BEATS     # 80
 # played measure after measure, is passed by this many right measures, in a
 # row or not.
 LEVEL_MEASURES = 2
-# Stage 1's calls, in order, each a level of its own.
-STAGE1_CALLS = ({TAP: "tap-1-1"}, {SWING: "swing-1-1"},
+# Stage 0's calls, in order, each a level of its own.
+STAGE0_CALLS = ({TAP: "tap-1-1"}, {SWING: "swing-1-1"},
                 {SQUEEZE: "squeeze-1-1"})
-# The random stages, 2 on: how many gestures each level's call asks for,
+# The random stages, 1 on: how many gestures each level's call asks for,
 # the hardest difficulty its maps are picked from, and the levels it takes
 # to move on to the next stage (the last lasts until the game ends).
-STAGE_GESTURES = {2: 2, 3: 3, 4: 3}
-STAGE_DIFFICULTY = {2: 1, 3: 1, 4: 2}
-STAGE_LEVELS = {2: 5, 3: 5}
+STAGE_GESTURES = {1: 2, 2: 3, 3: 3}
+STAGE_DIFFICULTY = {1: 1, 2: 1, 3: 2}
+STAGE_LEVELS = {1: 5, 2: 5}
 LAST_STAGE = max(STAGE_GESTURES)
+# Each stage's music, one of MUSICS.
+STAGE_MUSICS = {0: "music0", 1: "music1", 2: "music2", 3: "music3"}
 
 
 def map_choices(asset_names) -> dict[str, list[str]]:
@@ -315,9 +344,9 @@ TAP_SAMPLE = "aaah"             # the tuneshroom's own instrument for a tap
 TAP_KEY = 69                    # A4: an unjudged tap
 BAD_TAP_KEY = 36                # C2: any BAD gesture
 BAD_SAMPLE = "aaah"             # any BAD gesture, whatever the gesture
-# A GOOD gesture plays the key this track (music1's "Basic Sine Keys") has
-# sounding at the answer beat it took, on its own loop.
-GOOD_KEY_TRACK = "sine_keys"
+# A GOOD gesture plays the key this track (music0's "Melody Keys", the same
+# file as music1's) has sounding at the answer beat it took, on its own loop.
+GOOD_KEY_TRACK = "keys0"
 SQUEEZE_SAMPLE = "uuuu"         # the tuneshroom's own instrument for a squeeze
 SQUEEZE_KEY = 75                # D#5/Eb5, as a MIDI note number
 SWING_SAMPLE = "haaa"           # the tuneshroom's own instrument for a swing
@@ -394,13 +423,13 @@ class BeatsBit(Bit):
     def __init__(self, config=None) -> None:
         super().__init__(config)
         self._seq = Sequencer(BPM)
-        for tracks in MUSICS.values():
-            for track in tracks:
-                self._seq.add_track(
-                    track.asset,
-                    read_midi_file(self.config.asset_path(track.asset)),
-                    part=track.part, loop=True, loop_beats=track.loop_beats)
-        self._music = next(iter(MUSICS))    # what Start plays
+        tracks = {t.asset: t for ts in MUSICS.values() for t in ts}
+        for track in tracks.values():
+            self._seq.add_track(
+                track.asset,
+                read_midi_file(self.config.asset_path(track.asset)),
+                part=track.part, loop=True, loop_beats=track.loop_beats)
+        self._music = next(iter(MUSICS))    # what plays, or Test will
         # GOOD_KEY_TRACK's note-ons over one loop, (beat, key), in order.
         track = next(t for tracks in MUSICS.values() for t in tracks
                      if t.asset == GOOD_KEY_TRACK)
@@ -438,8 +467,10 @@ class BeatsBit(Bit):
         # Each measure's call, by cycle (measure since Start, from 0).
         self._measure_calls: dict[int, dict[str, str]] = {}
         self._measures_decided = 0
-        self._stage = 1
-        self._stage1_step = 0           # STAGE1_CALLS' call under way
+        self._stage = 0
+        # A stage's music waiting to come in: (measure, music), or None.
+        self._music_due: tuple[int, str] | None = None
+        self._stage0_step = 0           # STAGE0_CALLS' call under way
         self._stage_levels = 0          # levels passed in the random stage
         self._level = 0                 # the level under way, from 1
         self._level_calls: list[dict[str, str]] = []    # each level's call
@@ -566,7 +597,7 @@ class BeatsBit(Bit):
         self._announce_measures(at)
         self._announce_answers(at)
         self._close_answers(at)
-        self._decide_measures(at)
+        out += self._decide_measures(at)
         self._strike_due_beats(at)
         return (out + self._seq.advance(at) + self._responder_steps(at)
                 + self._bar_refresh(at))
@@ -587,7 +618,8 @@ class BeatsBit(Bit):
         return []
 
     def _on_music(self, at: float, name: str) -> list | str:
-        """Choose `name`, one of MUSICS, until Start fixes it."""
+        """Choose `name`, one of MUSICS, for Test, until Test or Start
+        fixes it (the game plays STAGE_MUSICS instead)."""
         if self._started:
             return "already started"
         if name not in MUSICS:
@@ -619,6 +651,7 @@ class BeatsBit(Bit):
         self._mode = mode
         self._seq.start(at)
         if mode == "game":
+            self._music = STAGE_MUSICS[0]
             self._decide(0)
             self._measures_decided = 1
         out: list = [MusicCue(ROOM, 0xC0 | part, program, 0, when=at)
@@ -898,23 +931,52 @@ class BeatsBit(Bit):
 
     # -- the game ---------------------------------------------------------
 
-    def _decide_measures(self, at: float) -> None:
+    def _decide_measures(self, at: float) -> list:
         """In the game, pick each measure's call by the moment a GOOD gesture
         on its first beat could first be judged (TAP_WINDOW_BEATS early,
         JUDGE_DELAY_S behind the grid, less JUDGE_SLACK_S for the tick), and
         by its first light at the latest, so the measure before it has been
-        judged as far as it can be."""
+        judged as far as it can be. Returns the cues of a stage's music
+        coming in."""
+        out: list = []
         if self._mode != "game":
-            return
+            return out
         while self._measures_decided < GAME_CYCLES:
             start = self._measures_decided * CYCLE_BEATS
             judged = (self._seq.time_at(start - TAP_WINDOW_BEATS)
                       + JUDGE_DELAY_S - JUDGE_SLACK_S)
             lit = self._seq.time_at(start) + self._light_delay()
             if judged > at - self.cue_horizon and lit > at:
-                return
+                break
             self._decide(self._measures_decided)
             self._measures_decided += 1
+            if self._music_due is not None:
+                cycle, music = self._music_due
+                self._music_due = None
+                out += self._switch_music(
+                    music, max(self._seq.time_at(cycle * CYCLE_BEATS), at))
+        return out
+
+    def _switch_music(self, music: str, when: float) -> list:
+        """Bring `music` in at `when` in place of the one playing: the
+        tracks it shares with that one (the drums) play on untouched, the
+        rest of the old are dropped and the rest of the new come in, chasing
+        any of their notes already under way. The drops go first, so a key
+        both released and struck at `when` is struck after it is released."""
+        old = {t.asset for t in MUSICS[self._music]}
+        new = {t.asset for t in MUSICS[music]}
+        out: list = []
+        for track in MUSICS[self._music]:
+            if track.asset not in new:
+                out += self._seq.disable(track.asset, when)
+        for track in MUSICS[music]:
+            if track.asset not in old:
+                print(f"track in: {track.asset}", flush=True)
+                out += self._seq.enable(track.asset, when)
+        print(f"====== Music {music} (stage {self._stage}) ======", flush=True)
+        self._music = music
+        self._tracks_in = len(MUSICS[music])
+        return out
 
     def _right(self, cycle: int) -> bool:
         """Whether measure `cycle` was right: every beat its call asked for
@@ -960,15 +1022,15 @@ class BeatsBit(Bit):
                   f"level {self._level} {self._level_right}/{LEVEL_MEASURES}",
                   flush=True)
         if previous is None:
-            call = STAGE1_CALLS[0]
+            call = STAGE0_CALLS[0]
         elif not passed:
             call = previous
-        elif self._stage == 1:
-            self._stage1_step += 1
-            if self._stage1_step < len(STAGE1_CALLS):
-                call = STAGE1_CALLS[self._stage1_step]
+        elif self._stage == 0:
+            self._stage0_step += 1
+            if self._stage0_step < len(STAGE0_CALLS):
+                call = STAGE0_CALLS[self._stage0_step]
             else:
-                self._stage = 2
+                self._stage = 1
                 call = self._random_call(self._stage, previous)
         else:
             if self._stage < LAST_STAGE:
@@ -978,6 +1040,8 @@ class BeatsBit(Bit):
                     self._stage_levels = 0
             call = self._random_call(self._stage, previous)
         call = dict(call)
+        if STAGE_MUSICS[self._stage] != self._music:
+            self._music_due = (cycle, STAGE_MUSICS[self._stage])
         self._measure_calls[cycle] = call
         self._chosen = {g: call.get(g, NO_MAP) for g in GESTURES}
         if previous is None or passed:

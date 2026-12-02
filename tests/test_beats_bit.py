@@ -1,11 +1,11 @@
-"""BeatsBit: a devtower and up to three tuneshrooms connect, then the Console's Start
-button loops music1's four tracks together from the MIDITEST Room (bits/beats/)."""
+"""BeatsBit: a devtower and up to three tuneshrooms connect, then the Console's Test
+button loops music0's three tracks together from the MIDITEST Room (bits/beats/)."""
 import pytest
 
 from control.bit_registry import BitRegistry
 from bits.beats.beats_bit import (BAR_PIXELS, BEATS_PER_MEASURE, MUSICS,
-                                  map_choices, ryb_to_rgb)
-from control.cues import ROOM, MusicCue, PixelFlashCue, PlayCue
+                                  STAGE_MUSICS, map_choices, ryb_to_rgb)
+from control.cues import ROOM, MusicCue, MusicPurge, PixelFlashCue, PlayCue
 from control.role_config import (validate_role_declarations,
                                  validate_ugen_manifest)
 from control.terrarium_config import load_terrarium_config
@@ -96,7 +96,8 @@ def test_console_dropdowns_choose_each_player_music_and_beats_then_start():
         "squeeze": "Squeeze", "test": "Test", "start": "Start"}
     assert {name: tuple(entry[2:]) for name, entry in actions.items()} == {
         "player1": (["ie1"], "ie1"), "player2": (["ie1"], None),
-        "player3": (["ie1"], None), "music": (["music1"], "music1"),
+        "player3": (["ie1"], None),
+        "music": (["music0", "music1", "music2", "music3"], "music0"),
         "tap": (["none", "tap-1-1", "tap-1-2", "tap-2-1", "tap-2-2"],
                 "tap-1-1"),
         "swing": (["none", "swing-1-1", "swing-1-2", "swing-2-1",
@@ -259,18 +260,31 @@ def test_start_sets_the_program_and_strikes_beat_zero():
 # -- the music choice ------------------------------------------------------
 
 # (asset, its part): each a 32-beat loop whose file ends on a note at beat 32.
-MUSIC1_PARTS = {"sub_808": 2, "abel_bass": 3, "sine_keys": 0,
-                "thicket_kit": 1}
-MUSIC1_LOOP = 32
+MUSIC0_PARTS = {"baseline0": 2, "support0": 3, "keys0": 0}
+MUSIC_LOOP = 32
+# Every music's tracks: its own baseline, keys and support, then the drums of
+# every music up to it.
+MUSIC_TRACKS = {
+    "music0": {"baseline0", "keys0", "support0"},
+    "music1": {"baseline1", "keys1", "support1", "kick"},
+    "music2": {"baseline2", "keys2", "support2", "kick", "hats"},
+    "music3": {"baseline3", "keys3", "support3", "kick", "hats",
+               "elektrokit"}}
+PARTS = {"baseline": 2, "support": 3, "keys": 0}
+DRUMS = ("kick", "hats", "elektrokit")
 
 
-def _music(bit, at=9.0, name="music1"):
+def _part(tag):
+    return 1 if tag in DRUMS else PARTS[tag.rstrip("0123456789")]
+
+
+def _music(bit, at=9.0, name="music0"):
     return bit.actions()["music"][1](at, name)
 
 
-def test_the_music_dropdown_offers_music1_the_only_music():
+def test_the_music_dropdown_offers_the_four_musics():
     bit = _connected()
-    assert bit.actions()["music"][2:] == (["music1"], "music1")
+    assert bit.actions()["music"][2:] == (["music0", "music1", "music2", "music3"], "music0")
     assert _music(bit) == []
     assert _music(bit, name="music9") == "unknown music 'music9'"
 
@@ -279,14 +293,14 @@ def test_start_fixes_the_music():
     bit = _connected()
     _start(bit)
     assert _music(bit, 11.0) == "already started"
-    assert bit.status()["music"] == "music1"
+    assert bit.status()["music"] == "music0"
 
 
-def test_start_plays_every_music1_track_together():
+def test_start_plays_every_music0_track_together():
     bit = _connected()
     ons = _note_ons(_start(bit))
-    assert {c.tag for c in ons if c.when == 10.0} == set(MUSIC1_PARTS)
-    assert bit.status()["tracks"] == "4/4"
+    assert {c.tag for c in ons if c.when == 10.0} == set(MUSIC0_PARTS)
+    assert bit.status()["tracks"] == "3/3"
 
 
 def test_scoring_brings_in_no_further_track():
@@ -294,29 +308,34 @@ def test_scoring_brings_in_no_further_track():
     _start(bit)
     _judged_tap(bit, 4.0)
     assert bit._progress == 1
-    assert bit.status()["tracks"] == "4/4"
+    assert bit.status()["tracks"] == "3/3"
 
 
-def test_music1_plays_each_track_on_its_part():
+@pytest.mark.parametrize("music", list(MUSIC_TRACKS))
+def test_each_music_plays_each_track_on_its_part(music):
     bit = _connected()
+    assert _music(bit, name=music) == []
     cues = _run(bit, _start(bit), 10.0 + 2 * BEAT_S)
+    assert {c.tag for c in _note_ons(cues)} == MUSIC_TRACKS[music]
     for c in _note_ons(cues):
-        assert c.status == 0x90 | MUSIC1_PARTS[c.tag], c.tag
+        assert c.status == 0x90 | _part(c.tag), c.tag
 
 
-def test_music1_loops_each_track_on_32_beats():
+@pytest.mark.parametrize("music", list(MUSIC_TRACKS))
+def test_each_music_loops_each_track_on_32_beats(music):
     """Every track's beat-0 note comes back each loop, in step, never on the
-    36 or 40 their files' trailing beat-32 notes would round up to."""
+    33 to 40 their files' trailing notes past beat 32 would round up to."""
     bit = _connected()
-    end = 10.0 + 3 * MUSIC1_LOOP * BEAT_S - TICK
+    assert _music(bit, name=music) == []
+    end = 10.0 + 3 * MUSIC_LOOP * BEAT_S - TICK
     cues = _run(bit, _start(bit), end)
-    for tag in MUSIC1_PARTS:
+    for tag in MUSIC_TRACKS[music]:
         first = next(c.data1 for c in _note_ons(cues) if c.tag == tag)
         downbeats = sorted({round((c.when - 10.0) / BEAT_S, 6)
                             for c in _note_ons(cues)
                             if c.tag == tag and c.data1 == first
                             and round((c.when - 10.0) / BEAT_S, 6)
-                            % MUSIC1_LOOP == 0 and c.when < end})
+                            % MUSIC_LOOP == 0 and c.when < end})
         assert downbeats == [0, 32, 64], tag
 
 
@@ -342,12 +361,12 @@ def test_start_twice_refused_and_restarts_nothing():
 
 def test_status_tracks_devices_and_playing():
     bit = _connected()
-    assert bit.status() == {"music": "music1", "tap": "tap-1-1",
+    assert bit.status() == {"music": "music0", "tap": "tap-1-1",
                             "swing": "none", "squeeze": "none",
                             "state": "waiting",
                             "tower": ["devtower1"],
                             "shrooms": ["ie1", "ie2"],
-                            "tracks": "0/4",
+                            "tracks": "0/3",
                             "light delay": "+0.0 ms",
                             "player1": "ie1", "player2": "ie2",
                             "progress": "0/50",
@@ -358,21 +377,21 @@ def test_status_tracks_devices_and_playing():
     assert bit.status()["state"] == "playing"
 
 
-def test_music1_loops_without_duplicate_notes():
+def test_music0_loops_without_duplicate_notes():
     bit = _connected()
     cues = _start(bit)
     at = 10.0
-    end = 10.0 + 2 * MUSIC1_LOOP * BEAT_S
+    end = 10.0 + 2 * MUSIC_LOOP * BEAT_S
     while at < end:
         at += TICK
         cues += bit.fires(at)
     ons = [(round((c.when - 10.0) / BEAT_S, 6), c.tag, c.data1)
            for c in _note_ons(cues)]
-    ons = [(b, t, k) for b, t, k in ons if b < 2 * MUSIC1_LOOP]
+    ons = [(b, t, k) for b, t, k in ons if b < 2 * MUSIC_LOOP]
     assert len(ons) == len(set(ons))
-    first = sorted((b, t, k) for b, t, k in ons if b < MUSIC1_LOOP)
-    second = sorted((b - MUSIC1_LOOP, t, k) for b, t, k in ons
-                    if b >= MUSIC1_LOOP)
+    first = sorted((b, t, k) for b, t, k in ons if b < MUSIC_LOOP)
+    second = sorted((b - MUSIC_LOOP, t, k) for b, t, k in ons
+                    if b >= MUSIC_LOOP)
     assert first and first == second
 
 
@@ -418,8 +437,10 @@ def test_first_beat_lights_the_first_responder_at_start():
 
 
 def test_the_light_runs_behind_the_music_and_the_note_stays_on_the_grid():
-    """Beat 2.5's note keeps its grid time; only its light is held back."""
+    """Beat 2.5's note (music2's hats) keeps its grid time; only its light
+    is held back."""
     bit = _connected()
+    assert _music(bit, name="music2") == []
     cues = _run(bit, _start(bit), 10.0 + 1.5 * BEAT_S + LIGHT_DELAY_S + TICK)
     beat = 10.0 + 1.5 * BEAT_S
     assert any(c.when == pytest.approx(beat) for c in _note_ons(cues))
@@ -1015,9 +1036,9 @@ def test_a_tap_plays_aaah_on_its_own_shroom_and_nothing_in_the_room(started):
     bit = _connected()
     if started:
         _start(bit)
-    # GOOD on beat 2.5 of measure 2 once started, so the sine keys' note
-    # there, 72; between beats, BAD once started, so 36.
-    for beat, key in ((5.3, 72 if started else 69),
+    # GOOD on beat 2.5 of measure 2 once started, so the melody keys' note
+    # there, 60; between beats, BAD once started, so 36.
+    for beat, key in ((5.3, 60 if started else 69),
                       (6.25, 36 if started else 69)):
         cues = _tap(bit, "ie1", _judged(beat))
         assert [c for c in cues if isinstance(c, PlayCue)] == [
@@ -1027,10 +1048,10 @@ def test_a_tap_plays_aaah_on_its_own_shroom_and_nothing_in_the_room(started):
 
 
 @pytest.mark.parametrize("error, key", [
-    (0.0, "key=60"),        # GOOD: the sine keys' C4 on beat 4
+    (0.0, "key=60"),        # GOOD: the melody keys' C4 on beat 4
     (-0.4, "key=36"),       # BAD
 ])
-def test_a_judged_tap_plays_the_sine_keys_note_when_good_and_36_when_bad(
+def test_a_judged_tap_plays_the_melody_keys_note_when_good_and_36_when_bad(
         error, key):
     bit = _connected()
     _start(bit)
@@ -1098,7 +1119,7 @@ def test_maps_sort_by_difficulty_then_variation():
 @pytest.mark.parametrize("verb, good_sample", [("swing", "haaa"),
                                                ("squeeze", "uuuu")])
 @pytest.mark.parametrize("error, key", [(0.0, "key=60"), (-0.4, "key=36")])
-def test_a_judged_swing_or_squeeze_plays_the_sine_keys_note_or_aaah_36(
+def test_a_judged_swing_or_squeeze_plays_the_melody_keys_note_or_aaah_36(
         verb, good_sample, error, key):
     """beats3 asks for a tap, a swing and a squeeze on beat 1 of measure 2,
     each judged on its own: a swing from player2, a squeeze from player3.
@@ -1146,17 +1167,18 @@ def test_each_gesture_of_a_beat_is_rated_for_its_own_player():
 
 
 @pytest.mark.parametrize("beat, key", [
-    (4.0, 60), (5.5, 72), (7.0, 60),        # measure 2: the C arpeggio
-    (8.0, 59), (9.5, 71), (11.0, 59),       # measure 3: down to B
-    (16.0, 53), (17.0, 69),                 # measure 5: F
+    (0.0, 48), (2.0, 55), (4.0, 60),        # measures 1-2: the C chord
+    (5.5, 60), (7.0, 60),                   # held: the last begun
+    (8.0, 47), (10.0, 52), (12.0, 59),      # measures 3-4: down to B
+    (16.0, 41), (17.0, 41), (18.0, 48),     # measure 5: F
     (4.25, 60),                             # between notes: the last begun
-    (32.0 + 5.5, 72),                       # the next pass of its 32-beat loop
+    (32.0 + 2.0, 55),                       # the next pass of its 32-beat loop
 ])
-def test_a_good_gesture_plays_the_sine_keys_note_at_its_beat(beat, key):
+def test_a_good_gesture_plays_the_melody_keys_note_at_its_beat(beat, key):
     assert _connected().good_key(beat) == key
 
 
-def test_good_keys_follow_the_sine_keys_through_a_whole_answer():
+def test_good_keys_follow_the_melody_keys_through_a_whole_answer():
     """Every answer beat of a pass tapped dead on: each plays its own note."""
     bit = _connected()
     _start(bit)
@@ -1165,7 +1187,7 @@ def test_good_keys_follow_the_sine_keys_through_a_whole_answer():
         cues = _tap(bit, "ie1", _judged(b))
         keys += [c.params for c in cues if isinstance(c, PlayCue)]
     assert keys == [f"key={bit.good_key(b)}" for b in ANSWERS]
-    assert keys[:3] == ["key=60", "key=72", "key=60"]
+    assert keys[:3] == ["key=48", "key=48", "key=55"]
 
 
 def test_a_tap_from_an_unseated_device_plays_nothing():
@@ -1309,7 +1331,7 @@ def test_live_stack_seats_devices_and_plays_through_the_room():
         gs.tick(TICK)
     assert any(s == 0xC0 for s, _d1, _d2, _tag in played)
     assert sum(1 for s, _d1, d2, tag in played
-               if s == 0x90 and d2 > 0 and tag == "sine_keys") > 3
+               if s == 0x90 and d2 > 0 and tag == "keys0") > 3
 
 
 def test_live_stack_starts_with_no_devices_connected():
@@ -1331,7 +1353,7 @@ def test_live_stack_starts_with_no_devices_connected():
     gs.on_music_cue = lambda dev, status, d1, d2, when, tag: played.append(
         (dev, status, tag))
     assert gs.run_action("test") is None
-    assert any(s == 0x90 and tag == "sine_keys" for _dev, s, tag in played)
+    assert any(s == 0x90 and tag == "keys0" for _dev, s, tag in played)
 
 
 def test_live_stack_paints_the_responders_on_the_towers_frame():
@@ -1684,7 +1706,7 @@ def test_test_loops_the_dropdowns_call_and_start_runs_the_game():
     _start(test)
     assert "stage" not in test.status() and "level" not in test.status()
     assert game.actions()["start"][1](10.0) != "already started"
-    assert game.status()["stage"] == 1
+    assert game.status()["stage"] == 0
     assert game.status()["level"] == 1
     assert game.status()["level right"] == "0/2"
     assert game.status()["measure"] == "1/80"
@@ -1702,9 +1724,10 @@ def test_the_game_is_eighty_measures_then_everything_stops():
     assert bit.status()["measure"] == "80/80"
     assert len(bit._measure_calls) == 80
     assert bit._measures_begun == 80
-    # The music stops at the end: every track purged, nothing after.
-    purged = [c for c in cues if type(c).__name__ == "MusicPurge"]
-    assert len(purged) == 4
+    # The music stops at the end: every track of music3, its drums and the
+    # ones before them, purged, nothing after.
+    purged = [c.tag for c in cues if isinstance(c, MusicPurge)]
+    assert sorted(purged[-6:]) == sorted(MUSIC_TRACKS["music3"])
     later = _run(bit, [], _when(GAME_END_BEAT + 40))
     assert not _note_ons(later)
     assert not [c for c in later if isinstance(c, PixelFlashCue)
@@ -1725,7 +1748,7 @@ def test_eighty_measures_at_90_bpm_is_about_three_and_a_half_minutes():
     assert GAME_END_BEAT * BEAT_S == pytest.approx(213.33, abs=0.01)
 
 
-def test_stage_one_teaches_tap_then_swing_then_squeeze():
+def test_stage_zero_teaches_tap_then_swing_then_squeeze():
     """Played perfectly, each level takes its two right measures."""
     bit = _trio()
     _run_game(bit, until_beat=6 * LOOP_BEATS + 1)
@@ -1734,7 +1757,7 @@ def test_stage_one_teaches_tap_then_swing_then_squeeze():
     assert _calls(bit)[:6] == [TAP_LEVEL] * 2 + [SWING_LEVEL] * 2 + [
         {"squeeze": "squeeze-1-1"}] * 2
     assert len(bit._level_calls[3]) == 2
-    assert bit.status()["stage"] == 2
+    assert bit.status()["stage"] == 1
 
 
 def test_a_level_plays_its_call_until_two_measures_are_right():
@@ -1785,46 +1808,46 @@ def test_a_gesture_the_level_does_not_ask_for_spoils_nothing():
 
 @pytest.mark.parametrize("seed", range(5))
 def test_the_random_stages_pair_then_trio_then_harder_trio(seed):
-    """Stage 2: two gestures at difficulty 1 for 5 levels; stage 3: all
-    three at difficulty 1 for 5 levels; stage 4: all three, difficulty 1
+    """Stage 1: two gestures at difficulty 1 for 5 levels; stage 2: all
+    three at difficulty 1 for 5 levels; stage 3: all three, difficulty 1
     or 2, to the end."""
     bit = _trio()
     _run_game(bit, seed=seed)
     levels = bit._level_calls
     assert len(levels) == 40                # 80 measures, 2 each
-    stage2, stage3, stage4 = levels[3:8], levels[8:13], levels[13:]
-    for call in stage2:
+    stage1, stage2, stage3 = levels[3:8], levels[8:13], levels[13:]
+    for call in stage1:
         assert len(call) == 2
         assert all(m.split("-")[1] == "1" for m in call.values()), call
-    for call in stage3:
+    for call in stage2:
         assert set(call) == {"tap", "swing", "squeeze"}
         assert all(m.split("-")[1] == "1" for m in call.values()), call
-    for call in stage4:
+    for call in stage3:
         assert set(call) == {"tap", "swing", "squeeze"}
         assert all(m.split("-")[1] in ("1", "2") for m in call.values())
     # every level picks a different call
     for before, after in zip(levels[3:], levels[4:]):
         assert before != after
-    assert bit.status()["stage"] == 4
+    assert bit.status()["stage"] == 3
 
 
-def test_stage_two_picks_every_pair_of_gestures():
+def test_stage_one_picks_every_pair_of_gestures():
     bit = _trio()
-    pairs = {frozenset(bit._random_call(2, None)) for _ in range(200)}
+    pairs = {frozenset(bit._random_call(1, None)) for _ in range(200)}
     assert pairs == {frozenset(p) for p in (("tap", "swing"),
                                             ("tap", "squeeze"),
                                             ("swing", "squeeze"))}
 
 
-def test_stage_four_reaches_difficulty_two():
+def test_stage_three_reaches_difficulty_two():
     bit = _trio()
     assert any(m.split("-")[1] == "2"
-               for _ in range(50) for m in bit._random_call(4, None).values())
+               for _ in range(50) for m in bit._random_call(3, None).values())
 
 
 def test_in_the_random_stages_every_asked_player_must_pass():
-    """After stage 1, player3 squeezes nothing: once a level asks for a
-    squeeze it repeats to the end, still in stage 2."""
+    """After stage 0, player3 squeezes nothing: once a level asks for a
+    squeeze it repeats to the end, still in stage 1."""
     bit = _trio()
     _run_game(bit, answers=lambda m, i, g: m < 6 or g != "squeeze")
     levels, calls = bit._level_calls, _calls(bit)
@@ -1833,7 +1856,7 @@ def test_in_the_random_stages_every_asked_player_must_pass():
     first = calls.index(levels[-1], 6)
     assert all(c == levels[-1] for c in calls[first:])
     assert all(len(c) == 2 for c in levels[3:])
-    assert bit.status()["stage"] == 2
+    assert bit.status()["stage"] == 1
 
 
 def test_the_dropdowns_and_status_show_the_levels_call():
@@ -1842,6 +1865,127 @@ def test_the_dropdowns_and_status_show_the_levels_call():
     status = bit.status()
     assert (status["tap"], status["swing"], status["squeeze"]) == (
         "none", "swing-1-1", "none")
-    assert status["stage"] == 1 and status["level"] == 2
+    assert status["stage"] == 0 and status["level"] == 2
     assert status["level right"] == "0/2" and status["measure"] == "3/80"
     assert bit.actions()["swing"][3] == "swing-1-1"
+
+
+# -- each stage's music ------------------------------------------------------
+
+def test_each_stage_has_its_own_music_and_the_drums_add_up():
+    assert STAGE_MUSICS == {0: "music0", 1: "music1", 2: "music2",
+                            3: "music3"}
+    tags = {name: {t.asset for t in tracks} for name, tracks in MUSICS.items()}
+    assert tags == MUSIC_TRACKS
+
+
+def test_the_game_starts_on_music0_whatever_the_dropdown():
+    bit = _trio()
+    assert _music(bit, name="music3") == []
+    cues = bit.actions()["start"][1](10.0)
+    assert {c.tag for c in _note_ons(cues)} <= set(MUSIC0_PARTS)
+    assert bit.status()["music"] == "music0"
+    assert bit.status()["tracks"] == "3/3"
+
+
+def test_test_plays_the_dropdowns_music():
+    bit = _trio()
+    assert _music(bit, name="music2") == []
+    cues = _run(bit, _start(bit), 10.0 + 4 * BEAT_S)
+    assert {c.tag for c in _note_ons(cues)} == MUSIC_TRACKS["music2"]
+
+
+# Played perfectly, the first measure (from 0) of each stage: stage 0 is 3
+# levels, stages 1 and 2 are 5 each, every level 2 measures.
+STAGE_FIRST_MEASURE = {0: 0, 1: 6, 2: 16, 3: 26}
+# The beat each drum comes in on: its music's first downbeat.
+DRUM_START = {"kick": 24, "hats": 64, "elektrokit": 104}
+
+
+def test_each_stage_brings_its_music_in_on_its_first_downbeat():
+    """Played perfectly, stage 1 starts at measure 7 (beat 24), stage 2 at
+    measure 17 (beat 64), stage 3 at measure 27 (beat 104): each stage's
+    new tracks come in on that downbeat, the last stage's baseline, keys and
+    support are dropped there, and nothing of a music sounds before its
+    stage."""
+    bit = _trio()
+    cues = _run_game(bit, until_beat=30 * LOOP_BEATS)
+    first_stage = {}
+    for stage, music in sorted(STAGE_MUSICS.items()):
+        for track in MUSICS[music]:
+            first_stage.setdefault(track.asset, stage)
+    for tag, stage in first_stage.items():
+        start = STAGE_FIRST_MEASURE[stage] * LOOP_BEATS
+        ons = [round((c.when - 10.0) / BEAT_S, 6) for c in _note_ons(cues)
+               if c.tag == tag]
+        assert ons and min(ons) >= start, tag
+    assert bit.status()["stage"] == 3
+    assert bit.status()["music"] == "music3"
+    assert bit.status()["tracks"] == "6/6"
+    # Each switch drops the baseline, keys and support, never a drum.
+    purged = [c.tag for c in cues if isinstance(c, MusicPurge)]
+    assert purged == ["baseline0", "keys0", "support0",
+                      "baseline1", "keys1", "support1",
+                      "baseline2", "keys2", "support2"]
+    # Nothing of a dropped track sounds from its stage's end: a note the
+    # look-ahead already sent for then is queued ahead of the track's purge,
+    # which drops it, and none comes after the purge.
+    ends = {f"{part}{n}": end for n, end in ((0, 24), (1, 64), (2, 104))
+            for part in ("baseline", "keys", "support")}
+    purge_at = {c.tag: i for i, c in enumerate(cues)
+                if isinstance(c, MusicPurge)}
+    for i, c in enumerate(cues):
+        if (c in _note_ons([c]) and c.tag in ends
+                and round((c.when - 10.0) / BEAT_S, 6) >= ends[c.tag]):
+            assert i < purge_at[c.tag], c.tag
+
+
+def test_a_stage_switch_releases_the_old_tracks_on_the_downbeat_first():
+    """At stage 1's downbeat (beat 24) every dropped track's keys are
+    released, ahead of any new track's note at that moment."""
+    bit = _trio()
+    cues = _run_game(bit, until_beat=7 * LOOP_BEATS)
+    at = _when(24)
+    moment = [c for c in cues if isinstance(c, MusicCue)
+              and c.when == pytest.approx(at)]
+    offs = [i for i, c in enumerate(moment) if c.tag in MUSIC0_PARTS
+            and c.status & 0xF0 == 0x80]
+    ons = [i for i, c in enumerate(moment) if c.tag not in MUSIC0_PARTS
+           and c.status & 0xF0 == 0x90 and c.data2 > 0]
+    assert offs and ons and max(offs) < min(ons)
+
+
+@pytest.mark.parametrize("tag, loop", [("kick", 32), ("hats", 32),
+                                       ("elektrokit", 4)])
+def test_each_drum_plays_on_unbroken_from_its_stage_to_the_end(tag, loop):
+    """Every note of every loop of a drum, from its stage's downbeat to the
+    game's end, each exactly once, never purged: the drums add up."""
+    bit = _trio()
+    cues = _run_game(bit, until_beat=GAME_END_BEAT - 1)
+    start = DRUM_START[tag]
+    hits = [(round((c.when - 10.0) / BEAT_S, 6), c.data1)
+            for c in _note_ons(cues) if c.tag == tag]
+    assert tag not in [c.tag for c in cues if isinstance(c, MusicPurge)]
+    assert len(hits) == len(set(hits))
+    assert min(hits)[0] >= start
+    first = -(-start // loop) * loop        # the first whole loop's start
+    ref = sorted((b - first, key) for b, key in hits
+                 if first <= b < first + loop)
+    assert ref
+    k = first
+    while k + loop <= GAME_END_BEAT - 2:
+        assert sorted((b - k, key) for b, key in hits
+                      if k <= b < k + loop) == ref, k
+        k += loop
+    # a drum coming in mid-loop comes in at that point of its loop
+    assert sorted((b - (first - loop), key) for b, key in hits
+                  if b < first) == [
+        (r, key) for r, key in ref if r >= start - (first - loop)]
+
+
+def test_a_game_held_in_stage_zero_never_leaves_music0():
+    bit = _trio()
+    cues = _run_game(bit, answers=lambda m, i, g: g != "squeeze",
+                     until_beat=40 * LOOP_BEATS)
+    assert bit.status()["stage"] == 0
+    assert {c.tag for c in _note_ons(cues)} == set(MUSIC0_PARTS)

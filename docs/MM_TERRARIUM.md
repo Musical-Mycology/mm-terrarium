@@ -2518,18 +2518,23 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   one's device, and each printed tap line names its player, as in `tap player1
   (ie1): ...`. A seated shroom that is no player (it connected while all three
   were taken) does not blink or score, its taps do nothing, and a button can
-  bring it in with no reconnect. `music` ("Music: music1", refused once
-  started) moves through `MUSICS`: `music1` is the four files of
-  `assets/music/music1/` (808 Pure, Abel Bass, Basic Sine Keys, Thicket Kit),
-  one `[assets]` key each. `start` ("Start") brings in every track of the
-  chosen music together and loops them at 90 BPM with a `Sequencer` until
-  unloaded, however many of those devices have joined; `status()` shows
-  `tracks` as in/total. Every track runs on its own loop length from the same
-  beat 0 (`Track.loop_beats` pins each of music1's to 32, dropping the note
-  each file ends on at beat 32, which would otherwise round the loop up to 36
-  or 40). The Room's flsyn parts are fixed at load (`PART_PROGRAMS`): electric
-  piano 4 (Sine Keys), the GM drum kit (Thicket Kit), synth bass 38 (808) and
-  synth bass 39 (Abel Bass), chosen from the file names, as the files
+  bring it in with no reconnect. `music` ("Music: music0", refused once
+  started) moves through `MUSICS`, `music0` to `music3`, one per stage of the
+  game (`STAGE_MUSICS`): each is the Baseline, Melody Keys and Support of
+  `assets/music/musicN/`, plus the drums of every music up to it (music1's
+  Kick, music2's Hats, music3's Elektrokit; music0 has none), one `[assets]`
+  key per file. `test` ("Test") brings in every track of the chosen music
+  together and loops them at 90 BPM with a `Sequencer` until unloaded,
+  however many of those devices have joined; `status()` shows `tracks` as
+  in/total. The game starts on music0 and each stage's music comes in on its
+  first downbeat (`_switch_music`), swapping the baseline, keys and support
+  while the drums, shared `Track`s, play on unbroken: they add up stage by
+  stage. Every track runs on its own loop length from the same beat 0
+  (`Track.loop_beats` pins each to 32, dropping the note each file ends on
+  past beat 32, which would otherwise round the loop up to 36 or 40; the
+  Elektrokit is a one-measure loop). The Room's flsyn parts are fixed at load
+  (`PART_PROGRAMS`): electric piano 4 (Melody Keys), the GM drum kit (every
+  Drum), synth bass 38 (Baseline) and synth bass 39 (Support), as the files
   carry no programs. `status()` shows `music` and `state`. A `MusicCue` is Room
   audio only, so the music sounds from the Room's flsyn, not the devtower's
   speaker. Every measure (`CYCLE_BEATS`, whatever the music), the note-ons
@@ -2573,15 +2578,15 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   soon as a GOOD gesture on its first beat could be judged, 0.35 beat before
   it plus the 50 ms slide, so a late gesture on the "and of 4" before may be
   judged after: it still rates and scores but does not count towards that
-  measure. Stage 1 plays `STAGE1_CALLS` (tap-1-1, swing-1-1, squeeze-1-1),
+  measure. Stage 0 plays `STAGE0_CALLS` (tap-1-1, swing-1-1, squeeze-1-1),
   a level each; then the random stages (`_random_call`), a different call
   for each level, each asking for `STAGE_GESTURES` gestures from maps up to
-  `STAGE_DIFFICULTY` for `STAGE_LEVELS` levels: stage 2 two random gestures,
-  difficulty 1, for 5 levels; stage 3 all three, difficulty 1, for 5 levels;
-  stage 4 all three from difficulty 1 and 2 until the end. The measure's call
+  `STAGE_DIFFICULTY` for `STAGE_LEVELS` levels: stage 1 two random gestures,
+  difficulty 1, for 5 levels; stage 2 all three, difficulty 1, for 5 levels;
+  stage 3 all three from difficulty 1 and 2 until the end. The measure's call
   shows on the dropdowns, and `stage`, `level`, `level right` and `measure`
   in `status()`. Each answer beat is judged for its own gesture. A judged gesture plays, when GOOD,
-  the key Basic Sine Keys has sounding at the answer beat it took (`good_key`,
+  the key music0's Melody Keys has sounding at the answer beat it took (`good_key`,
   `GOOD_KEY_TRACK`), on the shroom, aaah for a tap, haaa for a swing and
   uuuu for a squeeze; when BAD, any gesture plays aaah 36 (`BAD_SAMPLE`,
   `BAD_TAP_KEY`); unjudged, a tap
