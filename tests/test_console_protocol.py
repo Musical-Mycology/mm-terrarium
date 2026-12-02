@@ -534,6 +534,20 @@ def test_parse_gesture_rejects_bad():
             protocol.parse_admin_command(bad)
 
 
+def test_parse_bit_action():
+    assert protocol.parse_admin_command(
+        {"command": "bit_action", "name": "reset"}) == \
+        protocol.BitActionCommand(name="reset")
+    assert protocol.parse_admin_command(
+        {"command": "bit_action", "name": "beats", "value": "beats2"}) == \
+        protocol.BitActionCommand(name="beats", value="beats2")
+    with pytest.raises(ValueError):
+        protocol.parse_admin_command({"command": "bit_action"})
+    with pytest.raises(ValueError):
+        protocol.parse_admin_command(
+            {"command": "bit_action", "name": "beats", "value": 2})
+
+
 def test_room_frame_event_carries_t():
     assert protocol.room_frame_event("tower", b"\x01", t=12.5)["t"] == 12.5
 

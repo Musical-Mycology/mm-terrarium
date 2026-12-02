@@ -11,23 +11,23 @@ Two kinds of device take part, told apart by their dev id:
   step held until the fade's end, and a tap mid-fade restarts it from
   full. Taps move nothing on the Towers.
 - a Tower, devtower<N> (TOWER_DEV_RE, the instrument instruments/
-  devtower.toml, 128 pixels), takes the `tower` role. It is a player
+  devtower.toml, 196 pixels), takes the `tower` role. It is a player
   device, not a Room fixture: it hellos like any device and gets its own
-  128 px player frame at start or walk-up, no Arm and no Room node. Its
+  196 px player frame at start or walk-up, no Arm and no Room node. Its
   taps do nothing.
   Every Tower shows the same phase.
 
-The Tower's first 32 LEDs (the bar) are 16 lights of PIXELS_PER_LIGHT (2), bottom first,
-in GROUPS (4) groups of LIGHTS_PER_GROUP (4) lights, so group g is pixels
-8g..8g+7. In phase p (1..GROUPS) group p-1 blinks white at BPM, on for
+The Tower's first 100 LEDs (the bar) are 100 lights of PIXELS_PER_LIGHT (1), bottom first,
+in GROUPS (4) groups of LIGHTS_PER_GROUP (25) lights, so group g is pixels
+25g..25g+24. In phase p (1..GROUPS) group p-1 blinks white at BPM, on for
 the first half of each beat, and every group below it is held solid
 white; the groups above are dark. Each blink fades in over FADE_S, holds,
 and fades out over FADE_S, ending dark at the half beat. The Console's Phase 1..4 buttons
 (Bit.actions) switch phase; the Bit starts in phase 1.
 
-Its next 96 frame pixels (32..127) are the RESPONDERS (4) responder lights,
+Its next 96 frame pixels (100..195) are the RESPONDERS (4) responder lights,
 RESPONDER_PIXELS (24) each, bottom first: responder r is pixels
-32 + 24r..32 + 24r + 23. They are RGB LEDs, so each takes its colour in a
+100 + 24r..100 + 24r + 23. They are RGB LEDs, so each takes its colour in a
 frame pixel's R, G, B and leaves W at 0 (the /leds blob is R, G, B
 anyway). Every beat lights the next
 responder in order, 1, 2, 3, 4, 1, ..., RESPONDER_RGB (beige) at full on
@@ -71,16 +71,16 @@ PLAYER_DEV_RE = re.compile(r"ie\d+")
 # The devices that show the phases: devtower1, devtower2, ...
 TOWER_DEV_RE = re.compile(r"devtower\d+")
 
-BAR_PIXELS = 32                 # the Dev Tower's bar LEDs, pixels 0..31
-PIXELS_PER_LIGHT = 2            # LEDs that light up as one
-LIGHTS_PER_GROUP = 4
+BAR_PIXELS = 100                # the Dev Tower's bar LEDs, pixels 0..99
+PIXELS_PER_LIGHT = 1            # LEDs that light up as one
+LIGHTS_PER_GROUP = 25
 GROUPS = 4                      # one per phase
-GROUP_PIXELS = LIGHTS_PER_GROUP * PIXELS_PER_LIGHT   # 8
+GROUP_PIXELS = LIGHTS_PER_GROUP * PIXELS_PER_LIGHT   # 25
 RESPONDERS = 4                  # RGB responder lights, lit in order each beat
 RESPONDER_PIXELS = 24           # LEDs a responder light
 RESPONDER_FADE_S = 0.5          # a responder's fade, full to dark
 RESPONDER_RGB = (64, 48, 32)    # half-bright beige; blue kept low so it never reads white
-TOWER_PIXELS = BAR_PIXELS + RESPONDERS * RESPONDER_PIXELS   # 128
+TOWER_PIXELS = BAR_PIXELS + RESPONDERS * RESPONDER_PIXELS   # 196
 
 BPM = 130.0
 BEAT_S = 60.0 / BPM
@@ -100,12 +100,12 @@ FLASH_PIXELS = 4               # the devshroom's LED_COUNT (mm-devshroom)
 
 
 def group_pixels(g: int) -> range:
-    """Group g's pixels, bottom first: 8g..8g+7."""
+    """Group g's pixels, bottom first: 25g..25g+24."""
     return range(g * GROUP_PIXELS, (g + 1) * GROUP_PIXELS)
 
 
 def responder_pixels(r: int) -> range:
-    """Responder r's pixels, after the bar: 32 + 24r..32 + 24r + 23."""
+    """Responder r's pixels, after the bar: 100 + 24r..100 + 24r + 23."""
     start = BAR_PIXELS + r * RESPONDER_PIXELS
     return range(start, start + RESPONDER_PIXELS)
 

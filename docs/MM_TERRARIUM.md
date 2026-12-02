@@ -639,7 +639,9 @@ validation order, so it is how a Bit learns turn order). Optional:
 `function_table`, `room_manifests()`, `instrument_requirements()`,
 `result()` (uplink payload), `status()` (Console read-out). Class
 attributes: `version`, `room_types` (default `{"TEST"}`; override, never
-mutate) and `cue_horizon`, stamped at load for Bits grading input.
+mutate) and `cue_horizon`, stamped at load for Bits grading input. `carried`
+is a dict the GameServer stamps at load, the same one for every Bit, so a value
+one Bit writes reaches later Bits. It lives in memory, for the process's life.
 
 - `verb_handlers()` handlers run as `handler(dev, args, at)`, `at = origin
   + cue_horizon`, and return cues or a `str` refusal (sent as
@@ -1469,7 +1471,9 @@ recipe's first step.
   purge on arrival, so it also drops the note-offs of notes already
   sounding, and the struck set is never cleared between disables. A loop
   drops any note struck at or past its length (`piano.mid`'s zero-length
-  notes on beat 16 would sound on the next downbeat), and `enable` re-strikes
+  notes on beat 16 would sound on the next downbeat). A loop's length is the
+  file's end rounded up to a bar, or `add_track(..., loop_beats=)` for a file
+  whose last note-off runs past its final bar line. `enable` re-strikes
   only a held note with at least a beat left (a kick would land off the
   grid).
 - `harness/arco_synth.py`'s `ArcoSynthPool`: one `Flsyn`, up to 16 voices (a
@@ -2063,8 +2067,8 @@ ports, `runs/` logs and the pty rule are in *Running it*. `print_bit_list`
   at most every 50 ms); a 400 ms press holds; arrow keys swing 2 g.
 - A 64-deep drop-oldest queue, **stamped `o2lite.time_get()` at enqueue**
   on the websocket thread (drain-time stamps cost up to ~23 ms; `time_get`
-  is a pure read). `drain_gestures` sends `/game/tap sffi`, `/game/tilt
-  sf`, and `/game/hold sfi` (touch-down stamp) or `/game/swing sfi` only if
+  is a pure read). `drain_gestures` sends `/game/tap sft` and `/game/tilt
+  sft` (send time 0, the stamp as `sensed_at`, as Rev 1 firmware does), and `/game/hold sfi` (touch-down stamp) or `/game/swing sfi` only if
   `uses` names the verb, stricter than `wants_verb` as no pre-Rev 1 Bit
   handles either (else hold is a tap, swing dropped). A drag pauses the
   sweep `SWEEP_RESUME_SECONDS` (5) while it keeps schedule: no burst.
@@ -2502,18 +2506,123 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   volume on cc 7 and the pedal on cc 64; all timing is a `Sequencer`
   (*Audio*) and the Bit returns its cues from `fires(at)` and the verb
   handlers. Assets are four `.mid` files under `[assets]`.
+- **BeatsBit** (`bits/beats/`, display name "Beats", MIDITEST, kind `music`,
+  `[start] when = "immediate"`, no simulated devices by default): one
+  `devtower<N>` takes `tower` and three `ie<N>` take `shroom` (`admits`, unscored
+  JAM roles capped at 1 and 3), anything else gets solo. `Bit.actions()` has
+  `player1`..`player3`, one per player, labelled with its shroom ("Player 1:
+  ie3", "Player 1: -" when empty). A shroom takes the first free player as it
+  connects and keeps it across a reconnect. A press moves that player on to the
+  next seated shroom in connection order, swapping with whichever player that
+  shroom was, and is refused once started. `status()` shows `player1`.. as each
+  one's device, and each printed tap line names its player, as in `tap player1
+  (ie1): ...`. A seated shroom that is no player (it connected while all three
+  were taken) does not blink or score, its taps do nothing, and a button can
+  bring it in with no reconnect. `music` ("Music: music0", refused once
+  started) moves through `MUSICS`, `music0` to `music3`, one per stage of the
+  game (`STAGE_MUSICS`): each is the Baseline, Melody Keys and Support of
+  `assets/music/musicN/`, plus the drums of every music up to it (music1's
+  Kick, music2's Hats, music3's Elektrokit; music0 has none), one `[assets]`
+  key per file. `test` ("Test") brings in every track of the chosen music
+  together and loops them at 105 BPM with a `Sequencer` until unloaded,
+  however many of those devices have joined; `status()` shows `tracks` as
+  in/total. The game starts on music0 and each stage's music comes in on its
+  first downbeat (`_switch_music`), swapping the baseline, keys and support
+  while the drums, shared `Track`s, play on unbroken: they add up stage by
+  stage. Every track runs on its own loop length from the same beat 0
+  (`Track.loop_beats` pins each to 32, dropping the note each file ends on
+  past beat 32, which would otherwise round the loop up to 36 or 40; the
+  Elektrokit is a one-measure loop). The Room's flsyn parts are fixed at load
+  (`PART_PROGRAMS`): electric piano 4 (Melody Keys), the GM drum kit (every
+  Drum), synth bass 38 (Baseline) and synth bass 39 (Support), as the files
+  carry no programs. `status()` shows `music` and `state`. A `MusicCue` is Room
+  audio only, so the music sounds from the Room's flsyn, not the devtower's
+  speaker. Every measure (`CYCLE_BEATS`, whatever the music), the note-ons
+  of the chosen beat maps (`assets/judging/{taps,swings,squeezes}/*.mid`)
+  light the tower's four responders, red for
+  a tap, yellow for a swing and blue for a squeeze (`GESTURE_RYB`), mixed as
+  paints (`RYB_MIX`: orange, purple, green, all three white) where
+  gestures share a beat or one fades under another, each gesture
+  fading out over
+  0.5 s and held behind the grid to meet the music at the speaker, since Arco takes no
+  timestamps, so the sound cannot be sent early. The hold is CalibrationBit's
+  saved mean tap delay (`Bit.carried`), else 0 ms (`LIGHT_DELAY_S`, hand-set),
+  and shows as `light delay` in `status()`. Each gesture counts from one player only (`GESTURE_SEATS`): taps from player1, swings from player2, squeezes from player3; any other player's is ignored outright (not judged, printed, sounded or blinked). Each gesture blinks only its own player's shroom (`BLINK_RGB`): player1's tap magenta, player2's swing yellow, player3's squeeze cyan. The call and the answer share the measure
+  (`CALL_MEASURES` and `ANSWER_MEASURES` both measure 1): each beat the
+  responders light is judged as it lights. Each shroom's tap takes the
+  nearest answer beat it has not yet taken within 0.35 beat either side, so the
+  window in seconds follows the tempo, and earns 1 dead on, falling linearly to
+  0 at the window's edge. A late tap is forgiven 20 ms first (`LATE_GRACE_S`),
+  and the whole judgment runs 50 ms behind the grid (`JUDGE_DELAY_S`), so dead
+  on is 50 ms after the beat; both are fixed in seconds. A beat with no tap
+  earns 0 and is not rated (there is no MISS). Every judged gesture is rated
+  as it is judged: GOOD inside the 0.35 beat window, else BAD, whether it took
+  a beat within 0.6 beat (`BAD_WINDOW_BEATS`) or took none (a stray gesture,
+  or a second on a beat already taken). A gesture no measure around it asks
+  for at all is not judged. The Console's Tap, Swing and Squeeze dropdowns
+  pick the call, one beat map per gesture (fixed at Start): a one-measure clip
+  `assets/judging/taps/tap-X-Y.mid` (`swings/swing-X-Y.mid`,
+  `squeezes/squeeze-X-Y.mid`), X the difficulty and Y the variation, declared in
+  bit.toml's `[assets]` as `tap-X-Y` and listed by `map_choices` by difficulty
+  then variation, after `none` (`NO_MAP`), which asks for none of that gesture;
+  each starts on its first map. A new map needs only its file and its
+  `[assets]` line. The dropdowns' call is what the Test button plays, in every cycle
+  until unloaded. The Start button instead runs the game (`_decide`):
+  `GAME_MEASURES` (80) measures (`GAME_CYCLES`, one measure each), then the
+  music is disabled and no more calls light or answers open. The game is
+  played in levels: a level's call plays measure after measure until
+  `LEVEL_MEASURES` (2) of its measures have been right, in a row or not, and
+  the next level starts with the next measure. A measure is right when every
+  beat its call asked for was answered GOOD by that gesture's player and no
+  BAD gesture was made in it (`_right`). Each measure's call is picked as
+  soon as a GOOD gesture on its first beat could be judged, 0.35 beat before
+  it plus the 50 ms slide, so a late gesture on the "and of 4" before may be
+  judged after: it still rates and scores but does not count towards that
+  measure. Stage 0 plays `STAGE0_CALLS` (tap-1-1, swing-1-1, squeeze-1-1),
+  a level each; then the random stages (`_random_call`), a different call
+  for each level, each asking for `STAGE_GESTURES` gestures from maps up to
+  `STAGE_DIFFICULTY` for `STAGE_LEVELS` levels: stage 1 two random gestures,
+  difficulty 1, for 5 levels; stage 2 all three, difficulty 1 or 2, for 5
+  levels; stage 3 all three from difficulty 1 to 3 until the end. The measure's call
+  shows on the dropdowns, and `stage`, `level`, `level right` and `measure`
+  in `status()`. Each answer beat is judged for its own gesture. A judged gesture plays, when GOOD,
+  the key music0's Melody Keys has sounding at the answer beat it took (`good_key`,
+  `GOOD_KEY_TRACK`), on the shroom, aaah for a tap, haaa for a swing and
+  uuuu for a squeeze; when BAD, any gesture plays aaah 36 (`BAD_SAMPLE`,
+  `BAD_TAP_KEY`); unjudged, a tap
+  plays aaah 69, a swing haaa 69 and a squeeze uuuu 75. A player's score, 0 to 1, is the mean over every answer beat of their own
+  gesture closed since Start, shown as `score <dev>` in `status()`, and their GOOD/BAD counts cover only their own gesture, as `rating <dev>`. A tap earning more than
+  0.1 also adds 1 to the players' shared progress, out of 50, which fills the
+  tower's 100-LED bar white from the bottom, two LEDs a point, and shows as `progress`. The roles
+  stay unscored JAM roles, so seating and Start are unaffected.
+- **CalibrationBit** (`bits/calibration/`, display name "Calibration", MIDITEST,
+  kind `music`, `[start] when = "immediate"`, no simulated devices by default):
+  any number of `ie<N>` take `shroom` (`admits`, an unscored JAM role with no
+  light or verbs), anything else gets solo. Its one `Bit.actions()` entry, `play`
+  ("Play", "Stop" while looping), loops `calibration.mid` at 75 BPM, whatever
+  tempo the file carries, on General MIDI program 115 (Woodblock), from the
+  Room's flsyn, until pressed again. Each Play starts from the top.
+  A shroom's tap during a loop measures the audio delay: the tap's own moment
+  (`at - cue_horizon`) less the nearest knock's grid time, late positive.
+  `status()` shows `latest delay`, the signed `mean delay` and `taps`, Play
+  resets them, and Stop keeps them on show. The figure is everything from the
+  knock leaving Control to the tap being stamped, so it includes the player's
+  own timing, and a delay past half the 0.8 s knock gap reads as early against
+  the next knock. Every counted tap saves the mean in `Bit.carried`, where
+  BeatsBit reads it. It lasts until replaced or the Terrarium process exits,
+  and Play alone does not clear it.
 - **MinigameBit** (`bits/minigame/`, TEST, `MINIGAME_PLAYER_NODE`): a
   four-phase white build on every Tower, switched from the Console. It
   sorts devices by id with `admits`: `ie<N>` takes `player`,
   `devtower<N>` (instrument `devtower`) takes `tower` (both unscored,
   uncapped JAM roles), anything else gets solo. A Tower is a plain
-  device, not a Room fixture: no Arm, no Room node, a 128 px player frame
-  (the `devtower` instrument declares `pixels = 128`; a player device's
+  device, not a Room fixture: no Arm, no Room node, a 196 px player frame
+  (the `devtower` instrument declares `pixels = 196`; a player device's
   frame is its carried instrument's pixels, never under 12,
   `control/role_config.py`'s `player_pixels`, so every other device keeps
-  12). Its first 32 LEDs, the bar, are four groups of four two-LED
-  lights, bottom first (group g is pixels 8g..8g+7); the next 96 are four
-  RGB responder lights of 24 LEDs (responder r is pixels 32+24r..32+24r+23),
+  12). Its first 100 LEDs, the bar, are four groups of 25 one-LED
+  lights, bottom first (group g is pixels 25g..25g+24); the next 96 are four
+  RGB responder lights of 24 LEDs (responder r is pixels 100+24r..100+24r+23),
   each painted with its colour in R, G, B and W at 0. Every beat, in every
   phase, lights the next responder in order (1, 2, 3, 4, 1, ...) white on
   the same fade as the bar's blink. In phase N group N blinks white at 130

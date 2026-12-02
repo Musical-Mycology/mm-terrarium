@@ -183,7 +183,7 @@ def leds_event(dev: str, channels, when: float = 0.0) -> dict:
     rgb_blob), so the device gets 3 bytes a pixel. A player device's frame
     is its pixels x R, G, B, W: 48 for the 12 px floor, a 36-byte blob
     (harness/shroom_client.py's LED_CHANNELS), more when its carried
-    instrument declares more (a devtower's 128 pixels, 512, a 384-byte
+    instrument declares more (a devtower's 196 pixels, 784, a 588-byte
     blob; devicelink/agent.py's _device_pixels). A device bound as a Room
     fixture gets that fixture's own slice of the rendered Room frame
     (control/room_profile.py's fixture_slices: its pixel_count times 4),

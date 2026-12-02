@@ -22,7 +22,6 @@ from __future__ import annotations
 import logging
 import queue
 import secrets
-import sys
 from dataclasses import dataclass, field, replace
 
 from control.breath import BREATH_CC, breath_cc
@@ -68,9 +67,25 @@ _MAX_CLOSING_FRAMES = 200
 # A player device's frame width is its pixels x 4 channels, R, G, B, W
 # (contract v5, control/pixel_wire.py): by default 12 pixels, 48 channels
 # (the figure harness/shroom_client.py calls LED_CHANNELS), unless its
-# carried instrument declares more (a devtower's 128, 512 channels). See
+# carried instrument declares more (a devtower's 196, 784 channels). See
 # DeviceLinkAgent._device_pixels.
 _DEVICE_CHANNELS = PLAYER_PIXELS * CHANNELS_PER_PIXEL
+
+
+def _gesture_time(env) -> float:
+    """When the device sensed this gesture (Design Rule 4, timestamps at the
+    source). A verb whose typespec ends in 't' (tap, tilt: devicelink/
+    contract.py) carries that time as its last argument and goes out with
+    envelope timestamp 0, which O2 reads as "deliver now"; every other verb
+    is stamped at onset on the envelope itself. -1 (no clock sync yet) or
+    anything unreadable passes through as <= 0, and GameServer then falls
+    back to its own clock."""
+    if env.typespec.endswith("t") and env.args:
+        try:
+            return float(env.args[-1])
+        except (TypeError, ValueError):
+            return 0.0
+    return env.timestamp
 
 
 @dataclass
@@ -110,10 +125,6 @@ class DeviceLinkAgent:
         self.transport = transport
         self._capability = capability
         self._clock = clock
-        # dev -> its tap's gesture time, from the tap's handling until the
-        # first /leds that answers it goes out (see _send), or the end of
-        # that poll() if none does.
-        self._tap_light_pending: dict[str, float] = {}
         # BootConfig.cue_horizon. Used two ways here. A frame with no cue
         # behind it (breath only) is a STREAM frame whose origin is this
         # tick, so it is stamped clock() + horizon. And a cue's session feed
@@ -915,9 +926,6 @@ class DeviceLinkAgent:
         self._render_frames()
         self._render_room()
         self._tick_audio()
-        # A tap whose Bit lit nothing this tick has no light to time; a
-        # later, unrelated frame must not be printed as its response.
-        self._tap_light_pending.clear()
 
     def _forget_reaped(self, dev: str) -> None:
         """A reaped dev that never held a role (no bridge, not mid-fade)
@@ -1397,7 +1405,8 @@ class DeviceLinkAgent:
         elif verb == "beat":
             self._on_beat(client, dev, env.args)
         else:
-            self._on_verb(dev, verb, env.args, env.timestamp, client=client)
+            self._on_verb(dev, verb, env.args, _gesture_time(env),
+                          client=client)
 
     def _on_canvas(self, dev: str, args: list) -> None:
         try:
@@ -1620,10 +1629,6 @@ class DeviceLinkAgent:
                                        gesture_time=gesture_time)
         if reason is not None:
             self._send(dev, protocol.error_event(dev, verb, reason))
-        elif verb == "tap":
-            # The first /leds to this dev from here to the end of this poll
-            # is the tap's light: _send prints its O2 send time.
-            self._tap_light_pending[dev] = gesture_time
 
     # --- engine-owned sinks -------------------------------------------------
     def _enter_setup(self) -> None:
@@ -2012,10 +2017,3 @@ class DeviceLinkAgent:
     # --- outbound -----------------------------------------------------------
     def _send(self, dev: str, msg: dict) -> None:
         self.transport.send(dev, msg)
-        if (dev in self._tap_light_pending
-                and msg.get("address") == f"/{dev}/leds"):
-            tapped = self._tap_light_pending.pop(dev)
-            now = self._clock()
-            print(f"TAP LIGHT sent at o2 t={now:.3f} s: dev={dev} "
-                  f"tap_t={tapped:.3f} after_tap_ms={(now - tapped) * 1000:.1f}",
-                  file=sys.stderr, flush=True)

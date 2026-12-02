@@ -43,6 +43,9 @@ def h(tmp_path):
         "TD_WSLG_DIR": str(wslg),
         "TD_RUNS_DIR": str(tmp_path / "runs"),
         "TD_UNAME": "Linux",
+        # A WSL2-like host by default: no AppArmor. Hermetic, whatever the
+        # machine running the tests has in /sys.
+        "TD_APPARMOR_FLAG": str(tmp_path / "no-apparmor"),
         "FAKE_DOCKER_LOG": str(tmp_path / "docker.log"),
         "FAKE_DOCKER_RM_LOG": str(tmp_path / "docker-rm.log"),
     }
@@ -109,6 +112,35 @@ def test_run_uses_host_network_label_user_and_host_avahi(h):
     assert f"{h.avahi}:/run/avahi-daemon" in vols
 
 
+def test_run_leaves_apparmor_alone_without_it(h):
+    # WSL2 (and any Linux without AppArmor): the flag file is absent.
+    launch(h, "run")
+    assert "--security-opt" not in run_call(h)
+
+
+def test_run_leaves_apparmor_alone_when_it_is_off(h):
+    flag = h.tmp / "apparmor-enabled"
+    flag.write_text("N\n")
+    launch(h, "run", TD_APPARMOR_FLAG=str(flag))
+    assert "--security-opt" not in run_call(h)
+
+
+def test_run_unconfines_apparmor_so_arco_reaches_avahi(h):
+    # Native Ubuntu: docker-default denies system D-Bus, so Arco's Avahi
+    # client gets "Access denied" and never advertises.
+    flag = h.tmp / "apparmor-enabled"
+    flag.write_text("Y\n")
+    launch(h, "run", TD_APPARMOR_FLAG=str(flag))
+    assert pairs(run_call(h), "--security-opt") == ["apparmor=unconfined"]
+
+
+def test_test_command_does_not_touch_apparmor(h):
+    flag = h.tmp / "apparmor-enabled"
+    flag.write_text("Y\n")
+    launch(h, "test", TD_APPARMOR_FLAG=str(flag))
+    assert "--security-opt" not in run_call(h)
+
+
 def test_run_wires_wslg_audio(h):
     launch(h, "run")
     argv = run_call(h)
@@ -125,6 +157,54 @@ def test_run_wires_native_pulse_when_no_wslg(h):
     argv = run_call(h)
     assert f"{xdg}/pulse/native:/run/pulse/native" in pairs(argv, "-v")
     assert "PULSE_SERVER=unix:/run/pulse/native" in pairs(argv, "-e")
+
+
+@pytest.fixture
+def listener():
+    """A local TCP port with something listening, as a PulseAudio server."""
+    import socket
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    yield sock.getsockname()[1]
+    sock.close()
+
+
+def test_run_wires_tcp_pulse_ahead_of_wslg(h, listener):
+    server = f"tcp:127.0.0.1:{listener}"
+    r = launch(h, "run", TD_PULSE_SERVER=server)
+    assert r.returncode == 0, r.stderr
+    argv = run_call(h)
+    assert f"PULSE_SERVER={server}" in pairs(argv, "-e")
+    assert not any(":/mnt/wslg" in v for v in pairs(argv, "-v"))
+    assert not any("pulse/native" in v for v in pairs(argv, "-v"))
+
+
+def test_tcp_pulse_refuses_when_nothing_listens(h, listener):
+    import socket
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    closed = probe.getsockname()[1]
+    probe.close()
+    r = launch(h, "run", TD_PULSE_SERVER=f"tcp:127.0.0.1:{closed}")
+    assert r.returncode != 0
+    assert "nothing is listening" in r.stderr
+    assert not [c for c in calls(h) if c[:1] == ["run"]]
+
+
+@pytest.mark.parametrize("bad", ["unix:/tmp/pulse", "tcp:", "tcp:host:port"])
+def test_tcp_pulse_refuses_a_malformed_server(h, bad):
+    r = launch(h, "run", TD_PULSE_SERVER=bad)
+    assert r.returncode != 0
+    assert "TD_PULSE_SERVER" in r.stderr
+    assert not [c for c in calls(h) if c[:1] == ["run"]]
+
+
+def test_headless_ignores_tcp_pulse(h):
+    r = launch(h, "--headless", "run", TD_PULSE_SERVER="tcp:127.0.0.1:1")
+    assert r.returncode == 0, r.stderr
+    assert not any(e.startswith("PULSE_SERVER=")
+                   for e in pairs(run_call(h), "-e"))
 
 
 def test_refuses_without_pulse_and_suggests_headless(h):

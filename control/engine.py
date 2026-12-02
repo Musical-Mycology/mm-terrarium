@@ -197,6 +197,8 @@ class GameServer:
         # per-cue horizon would let two cues from one gesture land on
         # different frames and would make the clamp counters uninterpretable.
         self._horizon = cue_horizon
+        # See Bit.carried: one dict for this process, handed to every Bit.
+        self._carried: dict = {}
         # MUST be the same callable DeviceLinkAgent was built with. Two clock
         # bases is the bug that made the 2026-08-13 live run dark: Control
         # stamped frames off time.monotonic (~518,000) while the device
@@ -411,6 +413,7 @@ class GameServer:
             bit_cls = self.bit_registry[name]
             bit = bit_cls(config) if config is not None else bit_cls()
             bit.room = self.room
+            bit.carried = self._carried
             role_table = bit.role_table
             requirements = tuple(bit.instrument_requirements())
             declared_slots = {r.slot for r in requirements}
@@ -991,10 +994,12 @@ class GameServer:
                             FIRED_BY_GESTURE_VERB)
         return None
 
-    def run_action(self, name: str) -> str | None:
+    def run_action(self, name: str, value: str | None = None) -> str | None:
         """Run one of the loaded Bit's operator actions (Bit.actions) and
-        dispatch the cues it returns. Returns None when run, else a refusal
-        reason, and never raises, for the same reason data() does not."""
+        dispatch the cues it returns: a button with no `value`, a dropdown
+        with the chosen `value`, one of its options. Returns None when run,
+        else a refusal reason, and never raises, for the same reason data()
+        does not."""
         if self.state not in (State.SETUP, State.RUNNING):
             return "no Bit running"
         try:
@@ -1004,9 +1009,20 @@ class GameServer:
             return "action error"
         if entry is None:
             return f"unknown action {name!r}"
+        if len(entry) > 2:
+            options = list(entry[2])
+            if value is None:
+                return f"choose one of {', '.join(options) or 'nothing'}"
+            if value not in options:
+                return f"unknown choice {value!r}"
+            args = (value,)
+        elif value is not None:
+            return f"{name!r} takes no choice"
+        else:
+            args = ()
         at = self._clock() + self._horizon
         try:
-            cues = entry[1](at)
+            cues = entry[1](at, *args)
         except Exception:
             logger.exception("Bit action %r raised; ignoring", name)
             return "action error"
