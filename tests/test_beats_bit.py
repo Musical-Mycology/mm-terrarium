@@ -12,7 +12,7 @@ from control.terrarium_config import load_terrarium_config
 
 NAME = "BeatsBit"
 TICK = 1.0 / 44
-BEAT_S = 60.0 / 90.0
+BEAT_S = 60.0 / 105.0
 LOOP_BEATS = 4                  # one call-and-response cycle: a measure
 TAP_RGB = (64, 0, 0)
 RESPONDER_FADE_S = 0.5
@@ -824,7 +824,7 @@ def test_a_tap_50_ms_after_the_beat_is_dead_on():
 
 
 def test_a_tap_on_the_grid_beat_is_50_ms_early():
-    """50 ms is 0.075 beat at 90 BPM: early, so it loses points, but well
+    """50 ms is 0.0875 beat at 105 BPM: early, so it loses points, but well
     inside the GOOD window."""
     bit = _connected()
     bit.actions()["test"][1](10.0)
@@ -836,7 +836,7 @@ def test_a_tap_on_the_grid_beat_is_50_ms_early():
 
 def test_a_tap_200_ms_after_the_beat_is_no_longer_dead_on():
     """200 ms after the beat is 150 ms past the slid moment, 130 ms past
-    the 20 ms grace (about 0.2 beat at 90 BPM): fewer points, still GOOD."""
+    the 20 ms grace (about 0.23 beat at 105 BPM): fewer points, still GOOD."""
     bit = _connected()
     bit.actions()["test"][1](10.0)
     bit.verb_handlers()["tap"]("ie1", [], _when(4.0) + 0.200)
@@ -927,7 +927,7 @@ def test_a_bad_tap_earns_nothing_and_adds_no_progress():
 
 
 def test_the_window_is_in_beats_so_it_follows_the_tempo():
-    """0.35 of a beat is about 233 ms at 90 BPM and 350 ms at 60: the
+    """0.35 of a beat is 200 ms at 105 BPM and 350 ms at 60: the
     same 0.3 s late is out of the window at one and inside it at the other."""
     bit = _connected()
     bit._seq.bpm = 60.0
@@ -1168,7 +1168,7 @@ def test_each_gesture_of_a_beat_is_rated_for_its_own_player():
 
 @pytest.mark.parametrize("beat, key", [
     (0.0, 48), (2.0, 55), (4.0, 60),        # measures 1-2: the C chord
-    (5.5, 60), (7.0, 60),                   # held: the last begun
+    (5.5, 60), (6.0, 55), (7.0, 55),        # held: the last begun
     (8.0, 47), (10.0, 52), (12.0, 59),      # measures 3-4: down to B
     (16.0, 41), (17.0, 41), (18.0, 48),     # measure 5: F
     (4.25, 60),                             # between notes: the last begun
@@ -1744,8 +1744,8 @@ def test_a_tap_after_the_game_is_over_is_not_judged():
     assert bit.ratings("ie1") == ratings
 
 
-def test_eighty_measures_at_90_bpm_is_about_three_and_a_half_minutes():
-    assert GAME_END_BEAT * BEAT_S == pytest.approx(213.33, abs=0.01)
+def test_eighty_measures_at_105_bpm_is_about_three_minutes():
+    assert GAME_END_BEAT * BEAT_S == pytest.approx(182.86, abs=0.01)
 
 
 def test_stage_zero_teaches_tap_then_swing_then_squeeze():

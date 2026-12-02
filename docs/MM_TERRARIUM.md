@@ -2524,7 +2524,7 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   `assets/music/musicN/`, plus the drums of every music up to it (music1's
   Kick, music2's Hats, music3's Elektrokit; music0 has none), one `[assets]`
   key per file. `test` ("Test") brings in every track of the chosen music
-  together and loops them at 90 BPM with a `Sequencer` until unloaded,
+  together and loops them at 105 BPM with a `Sequencer` until unloaded,
   however many of those devices have joined; `status()` shows `tracks` as
   in/total. The game starts on music0 and each stage's music comes in on its
   first downbeat (`_switch_music`), swapping the baseline, keys and support

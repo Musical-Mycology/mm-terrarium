@@ -182,8 +182,8 @@ TOWER_DEV_RE = re.compile(r"devtower\d+")
 SHROOMS = 3                     # seats, and players
 TOWERS = 1
 
-# The music files carry no tempo, so every music plays at this; as DeuxAraDropBit.
-BPM = 90.0
+# The music files carry no tempo, so every music plays at this.
+BPM = 105.0
 
 # The Room's flsyn parts, list index = part, for every music. A track's notes
 # go out on its part whatever channel the file used. The drum part is the
