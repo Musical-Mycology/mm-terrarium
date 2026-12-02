@@ -4,6 +4,7 @@ calibration.mid on repeat as wooden knocks at 75 BPM, until pressed again
 
 import pytest
 
+from bits.beats.beats_bit import BAR_PIXELS
 from control.bit import MEAN_TAP_DELAY_S
 from control.bit_registry import BitRegistry
 from control.cues import ROOM, MusicCue, MusicPurge, PixelFlashCue
@@ -284,10 +285,10 @@ def test_the_mean_carries_from_calibration_to_the_beats_light_delay():
     beats.actions()["start"][1](10.0)
     assert not [c for c in beats.fires(10.0 + 0.249)
                 if isinstance(c, PixelFlashCue)
-                and c.dev == "devtower1" and c.pixel >= 32]
+                and c.dev == "devtower1" and c.pixel >= BAR_PIXELS]
     assert [c for c in beats.fires(10.0 + 0.25)
             if isinstance(c, PixelFlashCue)
-            and c.dev == "devtower1" and c.pixel >= 32]
+            and c.dev == "devtower1" and c.pixel >= BAR_PIXELS]
 
 
 def test_live_stack_seats_tuneshrooms_and_knocks_through_the_room():

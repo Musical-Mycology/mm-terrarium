@@ -152,15 +152,15 @@ def test_the_role_table_validates():
     validate_role_declarations(MinigameBit().role_table)
 
 
-def test_the_groups_are_four_lights_of_two_leds_bottom_first():
+def test_the_groups_are_four_quarters_of_the_100_led_bar_bottom_first():
     assert [list(group_pixels(g)) for g in range(4)] == [
-        list(range(8 * g, 8 * g + 8)) for g in range(4)]
+        list(range(25 * g, 25 * g + 25)) for g in range(4)]
 
 
 def test_the_responders_are_four_lights_of_24_after_the_bar():
     assert [list(responder_pixels(r)) for r in range(RESPONDERS)] == [
-        list(range(32 + 24 * r, 32 + 24 * r + 24)) for r in range(4)]
-    assert TOWER_PIXELS == 32 + 96
+        list(range(100 + 24 * r, 100 + 24 * r + 24)) for r in range(4)]
+    assert TOWER_PIXELS == 100 + 96
 
 
 def test_130_bpm_lit_half_of_each_beat():
@@ -208,9 +208,9 @@ def test_the_fade_steps_hold_until_the_blink_ends_and_go_dark_on_time():
     bit = _joined_bit()
     bit.fires(5.0)
     out = bit.fires(5.0 + TICK)
-    assert len(out) == 8 + 24                  # the group and a responder
+    assert len(out) == 25 + 24                 # the group and a responder
     assert [c.duration for c in out] == pytest.approx(
-        [BLINK_ON_S - TICK] * 8 + [RESPONDER_FADE_S - TICK] * 24)
+        [BLINK_ON_S - TICK] * 25 + [RESPONDER_FADE_S - TICK] * 24)
     assert {c.when for c in out} == {5.0 + TICK}
 
 

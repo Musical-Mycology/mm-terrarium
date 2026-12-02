@@ -265,6 +265,10 @@ from the worktree root. `.gitignore` matches `.venv` without a trailing
 slash specifically so the symlink is ignored (a directory-only pattern does
 not match a symlink).
 
+**Never start a second stack** (`terrarium.sh`, `smoke-test.sh`) on a machine
+where one is already running: both join the O2 ensemble `arco`, and the second
+resets the first's Arco.
+
 **Test suites:**
 
 ```bash
@@ -460,10 +464,10 @@ The end state: `./terrarium.sh --room TEST --seconds 45` runs clean.
    refuses with the fix. `./terrarium.sh --clean` skips it. The soundfont
    lands at `/usr/share/sounds/sf2/FluidR3_GM.sf2`, which
    `harness/arco_synth.py` already probes.
-2. **Sibling checkouts under `~/projects`**: `arco`
-   (`Musical-Mycology/arco`), `luxaeterna`, and `o2` from
-   `rbdannenberg/o2` (not in the Musical-Mycology org; arco's cmake finds it
-   as a sibling). `mm`'s clone-missing-repos sweep skips arco, luxaeterna
+2. **Sibling checkouts under `~/projects`**: `arco` from Roger's
+   `rbdannenberg/arco` (`Musical-Mycology/arco` is only a mirror),
+   `luxaeterna`, and `o2` from `rbdannenberg/o2` (not in the
+   Musical-Mycology org; arco's cmake finds it as a sibling). `mm`'s clone-missing-repos sweep skips arco, luxaeterna
    and mm-devshroom (no `mm-meta.yml`), so clone them by hand.
 3. **Patch and build o2.** Apply the stale cs/get fix first (*Host
    platform*): `git -C ~/projects/o2 apply
@@ -850,7 +854,9 @@ SETUP, not FULL: /handshake │            │            │
   abort drops it. Queued white invite and red deny flashes do not survive
   `stop()`: one landing after the role would paint over `sys:loaded`.
 - `TERRARIUM_ADMIN = "terrarium"` is always admin and refused as a device id
-  before any dispatch; `[admin] devices` in `terrarium.toml` adds more.
+  before any dispatch; `[admin] devices` in `terrarium.toml` adds more, but
+  only until the first MycoQuest manifest is applied (*`uplink/`*), after which
+  `admin_devices.applied.json` beside it replaces that list.
 - **`GameServer.request_start(key, source_dev, source)` is the one start
   authority**: Console and uplink `run` (unkeyed, as the Terrarium), `GET
   /start?key=` on `harness/www_server.py` (loopback is the Terrarium;
@@ -2061,8 +2067,8 @@ ports, `runs/` logs and the pty rule are in *Running it*. `print_bit_list`
   at most every 50 ms); a 400 ms press holds; arrow keys swing 2 g.
 - A 64-deep drop-oldest queue, **stamped `o2lite.time_get()` at enqueue**
   on the websocket thread (drain-time stamps cost up to ~23 ms; `time_get`
-  is a pure read). `drain_gestures` sends `/game/tap sffi`, `/game/tilt
-  sf`, and `/game/hold sfi` (touch-down stamp) or `/game/swing sfi` only if
+  is a pure read). `drain_gestures` sends `/game/tap sft` and `/game/tilt
+  sft` (send time 0, the stamp as `sensed_at`, as Rev 1 firmware does), and `/game/hold sfi` (touch-down stamp) or `/game/swing sfi` only if
   `uses` names the verb, stricter than `wants_verb` as no pre-Rev 1 Bit
   handles either (else hold is a tap, swing dropped). A drag pauses the
   sweep `SWEEP_RESUME_SECONDS` (5) while it keeps schedule: no burst.
@@ -2121,7 +2127,20 @@ network makes auth a prerequisite.
   (`.html`, `.css`, `.js`, `.ttf`, readable in one line for an
   unauthenticated server), read once, **keyed by basename**: a request path
   is cut to its last segment, so traversal 404s and no two files may share
-  a basename (`fonts/` included).
+  a basename (`fonts/` included). **`vendor/` is the exception**: its files
+  keep their directory and match on the exact undecoded request path
+  (three.js 0.169.0 under `vendor/three/`, reached through the import map in
+  `index.html` and `fixture3d.html`), so a traversal attempt simply misses.
+- **Fixture routes** (`console/fixture_models.py`, via `set_route_provider`,
+  consulted only when no asset matched): `/fixture-layout/<name>.json` (the
+  pixel layout) and `/fixture-model/<name>.glb` (the instrument's
+  `model_path` source `.glb`, read from disk on the HTTP thread). The name is an exact lookup among the **loaded
+  Room's** modelled fixtures, never joined onto a path, so an unloaded Room,
+  an unknown name or a `/` in it is a 404 (the name is percent-decoded before
+  the exact lookup, since the client sends `encodeURIComponent(name)`). The
+  routes send `Cache-Control: no-cache` and the client adds `?sha=<sha256>`,
+  so a changed model is always refetched; spec 8.2's sha-keyed client caching
+  is not implemented.
 - **`console/protocol.py`**: pure builders re-exporting `uplink.protocol`'s
   `parse_command` and shared events. Shared commands: `load_bit` (`name`,
   `overrides`, `room`), `run`, `abort`, `restart`, `list_bits`, `load_room`,
@@ -2153,6 +2172,23 @@ network makes auth a prerequisite.
 - Room frames go out at ~10 Hz (`ROOM_FRAME_INTERVAL`), latest per fixture,
   dropped, never queued (boundary rule 2); bench frames too
   (`BENCH_FRAME_INTERVAL`, 0.1 s). Other views rebroadcast only on change.
+  Each `room_frame` carries `t`, Control's clock when it was rendered. A new
+  client gets the latest frame per fixture of the **current Room** replayed
+  (each tagged by the Room it was rendered for, so an old Room's are
+  dropped), `t` intact, so the 3D view has something to show before the next
+  change.
+- **`gestures`** (event, not the `gesture` command above): the engine's
+  `on_gesture` hook fires a `GestureSeen` (`dev`, `verb`, `received`, `at`,
+  `refused`) for every gesture of a registered device; the agent only buffers
+  it (bounded deque, 256) and `poll()` broadcasts at most once per
+  `ROOM_FRAME_INTERVAL` as ONE event `{"event": "gestures", "items": [{dev,
+  verb, t, at, refused}, ...]}`, oldest first. Within a batch the stream verbs
+  (`STREAM_GESTURE_VERBS`, `tilt`: devices send it at ~20 Hz) are coalesced
+  latest-wins per `(dev, verb)`; every discrete verb record is kept. The
+  inspector marks input on the trace (every gesture in the window) and lists
+  the newest 20. `rejected_stamps`
+  now also counts a bad stamp on a refused gesture (the stamp is resolved
+  once, before routing).
 - The `room` payload (*Shown by addition*, *Rooms and fixtures*): `fixtures[]`
   (`dev`, `muted`, `artnet`), `controllers` (flat, first
   fixture wins), `fixture_controllers` (no Console module reads it).
@@ -2201,6 +2237,24 @@ network makes auth a prerequisite.
   links `http(s)` only), Triggers (`functions.js`), Live values, status,
   Join, log. `decodeRgbw` (`pixels.js`) decodes the one RGBW wire, W added
   onto RGB; `design.js`'s bench paints through the same decoder.
+- **3D fixture view** ([design](https://github.com/Musical-Mycology/mm-terrarium/blob/main/docs/superpowers/specs/2026-10-27-console-3d-fixture-view-design.md)):
+  the Room card shows one 3D tile (`view3d.js`, three.js) per **modelled**
+  fixture, alongside the strip, which stays. A fixture without a model keeps
+  only its strip; an over-budget model (more than 300,000 triangles or 20 MB,
+  [`docs/instrument-model-guide.md`](https://github.com/Musical-Mycology/mm-terrarium/blob/main/docs/instrument-model-guide.md))
+  or a view that fails to load (no WebGL2, a bad `.glb`) shows the reason on
+  its tile instead and stops collecting a trace; in both cases (`showTileFallback`)
+  the tile's ↗ bump-out is hidden. `view3d.js` loads lazily, so
+  a first paint never waits on three.js. Clicking an LED opens the **LED
+  inspector** (`inspector.js`): the address (fixture, pixel, Room zones,
+  model zone), the current RGBW, a step trace of R, G, B and W over the last
+  10 s at 10 Hz, and a marker per input gesture (a refused one in the accent
+  colour). Everything is on **Control's clock** (`createClock` in
+  `fixture_live.js`: the latest `t` of a `room_frame` or `gestures` item, reset by a
+  snapshot), never the browser's. The tile's ↗ opens the full-window bump-out
+  `fixture3d.html?fixture=<name>` (`fixture3d.js`), which takes the same view
+  and inspector from `fixture_live.js` so the two cannot drift. The
+  bound-device chip now links to the device's canvas.
 - **Pickers**: All, each fixture as `@fixture:<name>` (`(unbound)`,
   `(muted)`), then unbound devices; DEVICE pickers never offer a fixture
   ("no device joined" disables Fire). A refill maps a device that just bound
@@ -2255,16 +2309,50 @@ network makes auth a prerequisite.
 ### `uplink/`: outbound remote control
 
 `UplinkAgent` (`uplink/link.py`) drives `GameServer` over an outbound
-websocket to a future mm-fairyring broker; nothing depends on it being up,
-and only lifecycle and registration counts cross it ([design](https://github.com/Musical-Mycology/mm-terrarium/blob/main/docs/superpowers/specs/2026-07-20-terrarium-uplink-design.md),
+websocket to the mm-fairyring broker; nothing depends on it being up.
+Lifecycle events and registration counts go up it, and commands come down
+it, MycoQuest's admin-device manifests among them. The wire contract is
+section 4 of the mm-fairyring box-contract design (`docs/superpowers/specs/2026-11-23-box-contract-design.md`
+in that repo; the section below follows it) ([design](https://github.com/Musical-Mycology/mm-terrarium/blob/main/docs/superpowers/specs/2026-07-20-terrarium-uplink-design.md),
 [MycoQuest handoff](https://github.com/Musical-Mycology/mm-terrarium/blob/main/docs/superpowers/specs/2026-09-13-mycoquest-handoff-terrarium-design.md)).
 
 - Built only with an `[uplink]` table: `tenant_slug`, `secret` (64
-  lowercase hex), `url` (empty: log-only, non-durable `LogTransport`). A
-  connect sends the identity frame (`event: "identity"`, `tenant_slug`,
-  `terrarium_name`, `secret`), the resync (`state_changed` with `lan_ip`,
-  `room_loaded`, `registration_changed`), then the journal. Backoff doubles
+  lowercase hex), `url` (empty: log-only, non-durable `LogTransport`). The
+  box opens `wss://fairyring-uplink.musicalmycology.org` (its `url`, no
+  path) with the headers `X-Fairyring-Tenant`, `X-Fairyring-Terrarium` and
+  `X-Fairyring-Secret`. It never sends an `identity` frame. A refusal is
+  HTTP 401 inside `connect()`. Opening a connection gives up after 3
+  seconds and closing one after 2, because both run inside the tick loop.
+- **Resync order** on every successful connect: `state_changed` with
+  `lan_ip`, `room_loaded` (when a room is loaded), `registration_changed`
+  (when there is a registration), `{"event": "admin_devices_applied",
+  "version": <n>}` (always; `0` when no manifest has ever been applied),
+  then every completion still in the journal. Reconnect back-off doubles
   1 s to 30 s; a send failing just after connect is a failed attempt.
+- **Heartbeat**: exactly `{"event": "heartbeat"}`, with no `boot_id` or
+  `seq`, every 60 seconds while connected, the first one 60 seconds after
+  the connect. Never journalled.
+- **Frame stamping**: every frame except the heartbeat carries `boot_id`
+  (random, made once when the box process starts) and `seq` (counts from 1
+  within a `boot_id`). `seq` is assigned when a frame is handed to the wire
+  or, for `bit_completed`, to the journal, whichever comes first, and only
+  after the size check passes. A frame that is not sent, because the link is
+  down or the frame is oversize, gets none, so a gap
+  in stored `seq` values means a frame was lost in transit. A replayed
+  completion keeps its first `boot_id` and `seq`.
+- **Frame size**: the limit is 32,000 bytes (UTF-8 length of the serialized
+  frame, leaving room for `boot_id` and `seq`). An oversize `bit_completed`
+  has `result` replaced by `null` and `"result_dropped": true` added, then
+  is journalled and sent; if it is still oversize it is dropped and logged.
+  Any other oversize frame is dropped and logged, and nothing is sent in its
+  place.
+- **`session_replaced`**: when the broker sends
+  `{"command": "session_replaced"}`, another box is using this identity. The
+  box closes its connection, logs a warning, prints a Console line starting
+  `SESSION_REPLACED:` (never the secret), and waits 60 seconds before
+  reconnecting. Each further `session_replaced` doubles the wait, to 600
+  seconds. Once a connection has stayed up for 300 seconds the wait returns
+  to 60 seconds. The ordinary back-off applies to every other drop.
 - `load_bit` needs `ROOM_READY` and ignores `room` (unlike the Console);
   `run` is `request_start` as the Terrarium; `abort` is Bit-only; `restart`
   is the soft cycle. `unload_room` gets the Console's live-clients refusal
@@ -2279,13 +2367,52 @@ and only lifecycle and registration counts cross it ([design](https://github.com
   `room_name`, `terrarium_config_version`, `result` (`null` if absent or
   raising) and `players [{dev, role, class}]` (`jam`/`scored`, the reserved
   `terrarium` id filtered as a second guard).
-- **A replay journal, not a buffer**: each `bit_completed` is appended to
-  `<runs_dir>/uplink_journal.jsonl` before any send (cap 500, newest kept);
-  after the resync, over a durable transport only, it replays in order and
-  clears, and a mid-replay failure keeps it. `--no-run-records`: no journal.
+- **A replay journal, not a buffer**: each `bit_completed` carries a
+  `completion_id` (random UUID v4, made when the round enters COMPLETING,
+  stored in the journal so a replay carries the same value) and
+  `completed_at` (the box clock, UTC, RFC 3339 with a `Z`, informational).
+  It is appended to `<runs_dir>/uplink_journal.jsonl` before any send (cap
+  500, newest kept). After the resync the box sends every entry still in the
+  journal, over a durable transport only; sending removes nothing. An entry
+  leaves only when the broker sends `{"command": "completions_stored",
+  "completion_ids": [...]}` naming its `completion_id` (unknown ids are
+  ignored) or when the 500 cap drops it. A completion confirmed live is
+  never replayed; one whose confirmation was lost is sent again on the next
+  connect, and MycoQuest ignores the second. A box with no `url` is never
+  confirmed, so its journal is trimmed by the cap alone.
+  `--no-run-records`: no journal.
+- **Admin devices from MycoQuest** (`set_admin_devices`, mm-terrarium issue
+  100): the command is the manifest plus `"command": "set_admin_devices"`.
+  The box applies it when `schema` is 1, `tenant_slug` and `terrarium_name`
+  equal its own, `version` is greater than the last applied version, and no
+  device, active or not, is the reserved id `terrarium`. A `gem_uid` listed
+  more than once, whatever its statuses, refuses the whole manifest with the
+  reason `duplicate gem_uid`. Only devices whose `status` is
+  `"active"` become admins; the version is recorded either way. Applying
+  replaces the admin list in memory (the built-in `terrarium` id stays),
+  writes the list and version to `admin_devices.applied.json` beside
+  `terrarium.toml` (`control/admin_devices_store.py`), and sends
+  `admin_devices_applied`. The box never rewrites `terrarium.toml`: its
+  config version is a hash of that file and is stamped on every
+  `bit_completed`. A manifest whose version is not greater is a no-op. Any
+  other failure changes nothing and sends `{"event": "error", "command":
+  "set_admin_devices", "message": ...}`; the broker offers the manifest again
+  on the next reconnect. The applied file also records the `tenant_slug` and
+  `terrarium_name` it was applied for. At boot it is used when it exists, is
+  valid and matches the box: its `terrarium_name` must equal `[terrarium]
+  name` and, when there is an `[uplink]` table, its `tenant_slug` must equal
+  `[uplink] tenant_slug`. A file that does not match (a renamed box, a new
+  tenant, a copied config directory) is ignored with a warning, and the box
+  reports version 0 so the broker offers its manifest again. Otherwise this
+  holds without an `[uplink]` table. `terrarium.toml` `[admin] devices` is
+  used only until the first manifest is applied.
+- **Operator note, first live connect**: a box that ran log-only (no
+  `[uplink] url`) holds up to 500 journalled completions. They are sent on
+  its first live connect and credited against whatever is pending then.
+  Delete `uplink_journal.jsonl` from the runs directory before first pointing
+  such a box at the live broker.
 - **Deviations from MycoQuest spec 7.2** (its section 8; mm-renquest
-  mirrors them): no abort credit; `result` may be `null`; the identity
-  `event` field; `GET /prepare` may answer 503 (all but 202/409 mean
+  mirrors them): no abort credit; `result` may be `null`; `GET /prepare` may answer 503 (all but 202/409 mean
   "cannot reach the room"); an unknown Bit is a silent 202; `lan_ip`.
 
 ### `capture/`: labelled sensor telemetry
@@ -2391,42 +2518,82 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   one's device, and each printed tap line names its player, as in `tap player1
   (ie1): ...`. A seated shroom that is no player (it connected while all three
   were taken) does not blink or score, its taps do nothing, and a button can
-  bring it in with no reconnect. `music` ("Music: music1", refused once
-  started) moves through `MUSICS`: `music1` is `assets/music/music1/piano.mid`,
-  `music2` the seven files of `assets/music/music2/`, one `[assets]` key each.
-  `start` ("Start") loops the chosen music at 130 BPM with a `Sequencer` until
-  unloaded, however many of those devices have joined, but only its first track
-  at first: the rest come in one at a time, in `MUSICS` order, as the shared
-  progress grows. Of a music's n tracks, track k (from 0) comes in once progress
-  reaches k/n of 50, rounded up (`track_threshold`), so music2's seven enter at
-  0, 8, 15, 22, 29, 36 and 43, each on the scoring tap's own time (`Sequencer.
-  enable` chases), and `status()` shows `tracks` as in/total. This holds for any
-  music added to `MUSICS`. Every track runs on its own loop length from the same
-  beat 0 (`Track.loop_beats` pins
-  `3_HumongerBass` to 32 and `6_AGBass` to 16, whose note-offs run past the bar
-  line). The Room's flsyn parts are the same for both musics, since they are
-  fixed at load (`PART_PROGRAMS`): piano 0, the GM drum kit (music2's kick,
-  both hi-hats and Melt Kit share it), synth bass 38, polysynth pad 90 and
-  acoustic bass 32, the last three chosen from the file names, as the files
+  bring it in with no reconnect. `music` ("Music: music0", refused once
+  started) moves through `MUSICS`, `music0` to `music3`, one per stage of the
+  game (`STAGE_MUSICS`): each is the Baseline, Melody Keys and Support of
+  `assets/music/musicN/`, plus the drums of every music up to it (music1's
+  Kick, music2's Hats, music3's Elektrokit; music0 has none), one `[assets]`
+  key per file. `test` ("Test") brings in every track of the chosen music
+  together and loops them at 105 BPM with a `Sequencer` until unloaded,
+  however many of those devices have joined; `status()` shows `tracks` as
+  in/total. The game starts on music0 and each stage's music comes in on its
+  first downbeat (`_switch_music`), swapping the baseline, keys and support
+  while the drums, shared `Track`s, play on unbroken: they add up stage by
+  stage. Every track runs on its own loop length from the same beat 0
+  (`Track.loop_beats` pins each to 32, dropping the note each file ends on
+  past beat 32, which would otherwise round the loop up to 36 or 40; the
+  Elektrokit is a one-measure loop). The Room's flsyn parts are fixed at load
+  (`PART_PROGRAMS`): electric piano 4 (Melody Keys), the GM drum kit (every
+  Drum), synth bass 38 (Baseline) and synth bass 39 (Support), as the files
   carry no programs. `status()` shows `music` and `state`. A `MusicCue` is Room
   audio only, so the music sounds from the Room's flsyn, not the devtower's
-  speaker. Every four measures (`CYCLE_BEATS`, whatever the music), the note-ons
-  of `assets/judging/beats1.mid` light the tower's four responders in the
-  first measure and those of `beats2.mid` in the third, each fading out over
-  0.25 s and held behind the grid to meet the music at the speaker, since Arco takes no
+  speaker. Every measure (`CYCLE_BEATS`, whatever the music), the note-ons
+  of the chosen beat maps (`assets/judging/{taps,swings,squeezes}/*.mid`)
+  light the tower's four responders, red for
+  a tap, yellow for a swing and blue for a squeeze (`GESTURE_RYB`), mixed as
+  paints (`RYB_MIX`: orange, purple, green, all three white) where
+  gestures share a beat or one fades under another, each gesture
+  fading out over
+  0.5 s and held behind the grid to meet the music at the speaker, since Arco takes no
   timestamps, so the sound cannot be sent early. The hold is CalibrationBit's
-  saved mean tap delay (`Bit.carried`), else 175 ms (`LIGHT_DELAY_S`, hand-set),
-  and shows as `light delay` in `status()`. A tap on any player's shroom blinks every player's purple. Measures 2 and 4 are the players' answer:
-  the same rhythm one measure after its call. Each shroom's tap takes the
-  nearest answer beat it has not yet taken within 0.25 beat either side, so the
+  saved mean tap delay (`Bit.carried`), else 0 ms (`LIGHT_DELAY_S`, hand-set),
+  and shows as `light delay` in `status()`. Each gesture counts from one player only (`GESTURE_SEATS`): taps from player1, swings from player2, squeezes from player3; any other player's is ignored outright (not judged, printed, sounded or blinked). Each gesture blinks only its own player's shroom (`BLINK_RGB`): player1's tap magenta, player2's swing yellow, player3's squeeze cyan. The call and the answer share the measure
+  (`CALL_MEASURES` and `ANSWER_MEASURES` both measure 1): each beat the
+  responders light is judged as it lights. Each shroom's tap takes the
+  nearest answer beat it has not yet taken within 0.35 beat either side, so the
   window in seconds follows the tempo, and earns 1 dead on, falling linearly to
   0 at the window's edge. A late tap is forgiven 20 ms first (`LATE_GRACE_S`),
-  and the whole judgment runs 200 ms behind the grid (`JUDGE_DELAY_S`), so dead
-  on is 200 ms after the beat; both are fixed in seconds. A beat with no tap
-  earns 0 and a stray tap earns nothing. A player's score, 0 to 1, is the mean over every answer beat closed
-  since Start, shown as `score <dev>` in `status()`. A tap earning more than
+  and the whole judgment runs 50 ms behind the grid (`JUDGE_DELAY_S`), so dead
+  on is 50 ms after the beat; both are fixed in seconds. A beat with no tap
+  earns 0 and is not rated (there is no MISS). Every judged gesture is rated
+  as it is judged: GOOD inside the 0.35 beat window, else BAD, whether it took
+  a beat within 0.6 beat (`BAD_WINDOW_BEATS`) or took none (a stray gesture,
+  or a second on a beat already taken). A gesture no measure around it asks
+  for at all is not judged. The Console's Tap, Swing and Squeeze dropdowns
+  pick the call, one beat map per gesture (fixed at Start): a one-measure clip
+  `assets/judging/taps/tap-X-Y.mid` (`swings/swing-X-Y.mid`,
+  `squeezes/squeeze-X-Y.mid`), X the difficulty and Y the variation, declared in
+  bit.toml's `[assets]` as `tap-X-Y` and listed by `map_choices` by difficulty
+  then variation, after `none` (`NO_MAP`), which asks for none of that gesture;
+  each starts on its first map. A new map needs only its file and its
+  `[assets]` line. The dropdowns' call is what the Test button plays, in every cycle
+  until unloaded. The Start button instead runs the game (`_decide`):
+  `GAME_MEASURES` (80) measures (`GAME_CYCLES`, one measure each), then the
+  music is disabled and no more calls light or answers open. The game is
+  played in levels: a level's call plays measure after measure until
+  `LEVEL_MEASURES` (2) of its measures have been right, in a row or not, and
+  the next level starts with the next measure. A measure is right when every
+  beat its call asked for was answered GOOD by that gesture's player and no
+  BAD gesture was made in it (`_right`). Each measure's call is picked as
+  soon as a GOOD gesture on its first beat could be judged, 0.35 beat before
+  it plus the 50 ms slide, so a late gesture on the "and of 4" before may be
+  judged after: it still rates and scores but does not count towards that
+  measure. Stage 0 plays `STAGE0_CALLS` (tap-1-1, swing-1-1, squeeze-1-1),
+  a level each; then the random stages (`_random_call`), a different call
+  for each level, each asking for `STAGE_GESTURES` gestures from maps up to
+  `STAGE_DIFFICULTY` for `STAGE_LEVELS` levels: stage 1 two random gestures,
+  difficulty 1, for 5 levels; stage 2 all three, difficulty 1 or 2, for 5
+  levels; stage 3 all three from difficulty 1 to 3 until the end. The measure's call
+  shows on the dropdowns, and `stage`, `level`, `level right` and `measure`
+  in `status()`. Each answer beat is judged for its own gesture. A judged gesture plays, when GOOD,
+  the key music0's Melody Keys has sounding at the answer beat it took (`good_key`,
+  `GOOD_KEY_TRACK`), on the shroom, aaah for a tap, haaa for a swing and
+  uuuu for a squeeze; when BAD, any gesture plays aaah 36 (`BAD_SAMPLE`,
+  `BAD_TAP_KEY`); unjudged, a tap
+  plays aaah 69, a swing haaa 69 and a squeeze uuuu 75. A player's score, 0 to 1, is the mean over every answer beat of their own
+  gesture closed since Start, shown as `score <dev>` in `status()`, and their GOOD/BAD counts cover only their own gesture, as `rating <dev>`. A tap earning more than
   0.1 also adds 1 to the players' shared progress, out of 50, which fills the
-  tower's 32-LED bar white from the bottom and shows as `progress`. The roles
+  tower's 100-LED bar white from the bottom, two LEDs a point, and shows as `progress`. The roles
   stay unscored JAM roles, so seating and Start are unaffected.
 - **CalibrationBit** (`bits/calibration/`, display name "Calibration", MIDITEST,
   kind `music`, `[start] when = "immediate"`, no simulated devices by default):
@@ -2449,13 +2616,13 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   sorts devices by id with `admits`: `ie<N>` takes `player`,
   `devtower<N>` (instrument `devtower`) takes `tower` (both unscored,
   uncapped JAM roles), anything else gets solo. A Tower is a plain
-  device, not a Room fixture: no Arm, no Room node, a 128 px player frame
-  (the `devtower` instrument declares `pixels = 128`; a player device's
+  device, not a Room fixture: no Arm, no Room node, a 196 px player frame
+  (the `devtower` instrument declares `pixels = 196`; a player device's
   frame is its carried instrument's pixels, never under 12,
   `control/role_config.py`'s `player_pixels`, so every other device keeps
-  12). Its first 32 LEDs, the bar, are four groups of four two-LED
-  lights, bottom first (group g is pixels 8g..8g+7); the next 96 are four
-  RGB responder lights of 24 LEDs (responder r is pixels 32+24r..32+24r+23),
+  12). Its first 100 LEDs, the bar, are four groups of 25 one-LED
+  lights, bottom first (group g is pixels 25g..25g+24); the next 96 are four
+  RGB responder lights of 24 LEDs (responder r is pixels 100+24r..100+24r+23),
   each painted with its colour in R, G, B and W at 0. Every beat, in every
   phase, lights the next responder in order (1, 2, 3, 4, 1, ...) white on
   the same fade as the bar's blink. In phase N group N blinks white at 130
@@ -2695,6 +2862,9 @@ Kept explicit so the doc does not over-claim.
   o2litepy; `control/join_info.py`'s `NATIVE_NOTE`). o2ws timing on a real,
   OS-focused phone on the venue LAN is unmeasured, and two of the three
   `www/o2ws.js` patches are not reported upstream.
+- **3D fixture view, not built**: cue attribution in the trace (which cue
+  made a change), fixtures placed in a room scene, and the phone-simulator 3D
+  view (mm-tuneshroom PR B, parked).
 - **Contract kit:** mm-devshroom's native replay environment, the live bench
   replay spike (section 8 of the device contract kit spec, *The device
   contract and `contract_kit/`*), and an executable Mushica capability-gate
@@ -2768,14 +2938,18 @@ Kept explicit so the doc does not over-claim.
   a Registration Node convention) is a later decision.
 - **mm-fairyring follow-ups here:** mm-terrarium
   [#100](https://github.com/Musical-Mycology/mm-terrarium/issues/100)
-  (a `set_admin_devices` down-command writing `[admin] devices` from a
-  MycoQuest manifest, how the admin site gets a GemID onto a box);
+  (`set_admin_devices`) and
   [#127](https://github.com/Musical-Mycology/mm-terrarium/issues/127)
-  (a refused identity still replays and clears the journal, then
-  hot-loops the reconnect); two boxes
-  sharing an identity displace each other forever, each closing the other
-  with websocket close code 4409; and
-  `bit_completed` needs a run id so a replay cannot credit a later quest.
+  (a refused identity still replayed and cleared the journal, then
+  hot-looped the reconnect; two boxes sharing an identity displaced each
+  other forever) are settled by the box contract (*`uplink/`*): no identity
+  frame, a journal cleared only by `completions_stored`, and `completion_id`
+  on every `bit_completed`, so a replay cannot credit twice. The two-box
+  fight is handled by the 60 to 600 second back-off after
+  `session_replaced`. The fallback in section 4.9 of the box-contract design
+  (treating two early server closes in a row as a replacement, for when the
+  `session_replaced` frame does not arrive) is not built: it waits on the
+  live measurement of whether that frame arrives.
 - **`GET /join.json`** on the LAN static server (mm-tuneshroom's
   join-launcher spec, section 4.1) is unbuilt. It must serve `start: null`
   (`start_key=None`), as it omits `qr_svg`: `start` carries the key and the

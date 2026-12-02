@@ -5,8 +5,8 @@ the bytes a Tower displays: a real GameServer, a real DeviceLinkAgent and
 real luxaeterna LightSessions, ticked at 44 Hz on a hand-advanced clock (the
 harness pattern of tests/test_metronome_bit_live_frames.py). The Tower is a
 plain devtower<N> device carrying the devtower instrument and holding the
-tower role, so its frame is its own 128 px player frame: the bar's four
-groups of eight LEDs, then four RGB responder lights of 24, while a
+tower role, so its frame is its own 196 px player frame: the bar's four
+groups of 25 LEDs, then four RGB responder lights of 24, while a
 player's stays the 12 px frame.
 """
 
@@ -35,7 +35,7 @@ from tests.test_devicelink_agent import FakeServer, _Clock
 ROOT = Path(__file__).resolve().parents[1]
 PLAYER_PIXELS = 12
 WHITE_RGB = (255, 255, 255)     # the bar's W white, folded into the blob
-GROUP = 8
+GROUP = 25
 
 HORIZON = 0.060
 TICK = 1.0 / 44.0
