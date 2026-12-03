@@ -57,7 +57,7 @@ that isolation or replace it with a module system.**
 
 | State | File |
 |---|---|
-| Live run: MetronomeBit RUNNING, DEMO room bound, 2 players joined, every panel populated | `docs/images/terrarium-console-current.png` (2800 x 5960) |
+| Live run: MetronomeBit 1.0.0 RUNNING, DEMO room bound, 2 players joined, every panel populated | `docs/images/terrarium-console-current.png` (2800 x 5960) |
 | First open: IDLE, no Bit loaded, room unbound | `docs/images/terrarium-console-idle.png` (2800 x 1520) |
 
 Both were captured from the real console with no code changes, served by a
@@ -241,7 +241,7 @@ Grouped by how much they hurt at a venue.
    Terrarium is a dark room. This is the single biggest mismatch between the
    panel and where it is used.
 2. **Trigger cards are unbounded in height.** Every script step renders as
-   a flat monospace line. MetronomeBit's `fireworks_player` script is 36
+   a flat monospace line. TUNESHROOM's `fireworks_player` script is 36
    steps, so one card is taller than the viewport and the Triggers section
    alone is roughly 900 px tall. There is no collapse, no summary, no
    timeline view.
@@ -264,7 +264,7 @@ Grouped by how much they hurt at a venue.
 6. **Bit configuration has no UI.** `load_bit` accepts an `overrides` dict,
    `ConsoleAgent` resolves it through `BitRegistry.resolve_config`, and
    `ManifestError` comes back as a clean per-key error. The UI never sends
-   one, so retuning e.g. MetronomeBit's bpm at a venue means editing a
+   one, so retuning e.g. a Bit's `[rhythm]` bpm at a venue means editing a
    profile TOML and restarting.
 7. **Devices show no liveness.** `Device | Name | Role` only. There is no
    last-seen, no protoversion, no signal, even though `reap_stale` silently

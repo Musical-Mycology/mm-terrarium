@@ -158,10 +158,24 @@ def test_list_view_carries_a_role_summary_for_testbit():
     assert row["roles"] == {"scored": 1, "shared_open": False, "jam_open": True}
 
 
-def test_list_view_role_summary_counts_unique_capacity():
+class _TwoSeatBit:
+    """One UNIQUE scored role of capacity 2, no jam (no shipped Bit has one
+    since MetronomeBit 2.0.0 went unscored)."""
+    def __init__(self, config=None):
+        pass
+
+    @property
+    def role_table(self):
+        from control.roles import Role, RoleClass, RoleTable
+        return RoleTable(roles={"player": Role(
+            name="player", role_class=RoleClass.UNIQUE, capacity=2,
+            scored=True)}, node_map={})
+
+
+def test_list_view_role_summary_counts_unique_capacity(monkeypatch):
     registry = BitRegistry.discover()
+    monkeypatch.setattr(registry, "bit_class", lambda name: _TwoSeatBit)
     row = next(r for r in registry.list_view() if r["name"] == "MetronomeBit")
-    # MetronomeBit: one UNIQUE scored role, capacity 2, no jam.
     assert row["roles"] == {"scored": 2, "shared_open": False, "jam_open": False}
 
 

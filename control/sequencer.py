@@ -25,12 +25,18 @@ rather than on the next bar:
   if the track was switched back on and off within that gap. So the
   struck set is never cleared between disables (at most 128 keys). A
   redundant note-off or pedal-up is a no-op on the synth; a missing one is
-  a hung note.
+  a hung note. `disable(..., purge=False)` skips the purge and sends only
+  those releases: for a caller that switches on the grid, after `advance`
+  has brought the track exactly to `at`, so nothing of it is queued past
+  `at` and a purge would only drop what is still to play before it.
 
 One-shots (`loop=False`) start on the next whole beat via `play_once` and
 switch themselves off after their last event.
 
-The file's own tempo is ignored (everything plays at this Sequencer's bpm),
+The grid is a tempo map: it starts at the constructor's bpm, and
+`set_bpm(bpm, from_beat)` changes the tempo from a beat onward without
+moving any beat before it, so `beat_at` and `time_at` read through every
+change. The file's own tempo is ignored (everything plays on this grid),
 and its CC 7 is scaled by `set_master`, so a file that sends full volume can
 never override a ducked master.
 
@@ -41,7 +47,7 @@ the venue box alike.
 from __future__ import annotations
 
 import math
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
 
 from control.cues import ROOM, MusicCue, MusicPurge
@@ -57,6 +63,12 @@ _SNAP_DIGITS = 9
 
 # `enable` re-strikes a note under way only if this many beats of it remain.
 _CHASE_MIN_BEATS = 1.0
+
+# `set_bpm` treats a `from_beat` within this many beats behind an enabled
+# track's cursor as at it: a beat time read back through `beat_at` is only
+# as exact as the _SNAP_DIGITS snap, so a caller changing tempo exactly at
+# the cursor may land a hair below it.
+_CURSOR_EPS_BEATS = 1e-6
 
 
 def _snap(beat: float) -> float:
@@ -132,7 +144,11 @@ def _pair_notes(events) -> tuple[_Note, ...]:
 class Sequencer:
     def __init__(self, bpm: float, *, dev: str = ROOM,
                  lookahead: float = 0.25) -> None:
-        self.bpm = bpm
+        self._bpm0 = bpm            # the base tempo, restored by start()
+        # Tempo segments (from_beat, time at from_beat, bpm), in beat order;
+        # empty until start(), which seeds the first from the constructor's
+        # tempo. Every beat <-> time conversion goes through them.
+        self._segments: list[tuple[float, float, float]] = []
         self.dev = dev
         self.lookahead = lookahead
         self._master = 1.0
@@ -172,8 +188,10 @@ class Sequencer:
             notes=_pair_notes(events), initial_cc7=cc7, cc7=cc7)
 
     def start(self, t0: float) -> None:
-        """Grid beat 0 is at `t0`; every track is off."""
+        """Grid beat 0 is at `t0`; every track is off and any tempo change
+        is forgotten (back to the constructor's tempo)."""
         self._t0 = t0
+        self._segments = [(0.0, t0, self._bpm0)]
         for tr in self._tracks.values():
             tr.on = False
             tr.struck = set()
@@ -181,15 +199,59 @@ class Sequencer:
 
     # -- grid -------------------------------------------------------------
 
+    @property
+    def bpm(self) -> float:
+        """The latest tempo: the last `set_bpm`'s, else the base tempo.
+        It reports the last scheduled tempo, which may take effect at a
+        beat still in the future."""
+        return self._segments[-1][2] if self._segments else self._bpm0
+
+    @bpm.setter
+    def bpm(self, value: float) -> None:
+        """Replace the base tempo, as plain assignment always did: the whole
+        grid is re-laid at `value` and any `set_bpm` change is dropped."""
+        self._bpm0 = value
+        if self._t0 is not None:
+            self._segments = [(0.0, self._t0, value)]
+
     def beat_at(self, t: float) -> float:
         if self._t0 is None:
             raise RuntimeError("Sequencer.start() has not been called")
-        return (t - self._t0) * self.bpm / 60.0
+        # The last segment that has begun by `t`; the first also covers t < t0.
+        i = max(0, bisect_right([s[1] for s in self._segments], t) - 1)
+        from_beat, from_time, bpm = self._segments[i]
+        return from_beat + (t - from_time) * bpm / 60.0
 
     def time_at(self, beat: float) -> float:
         if self._t0 is None:
             raise RuntimeError("Sequencer.start() has not been called")
-        return self._t0 + beat * 60.0 / self.bpm
+        i = max(0, bisect_right([s[0] for s in self._segments], beat) - 1)
+        from_beat, from_time, bpm = self._segments[i]
+        return from_time + (beat - from_beat) * 60.0 / bpm
+
+    def set_bpm(self, bpm: float, from_beat: float) -> None:
+        """From grid beat `from_beat` onward the tempo is `bpm`; every beat
+        before it keeps the time it had, so nothing already scheduled or
+        played moves. `from_beat` may not precede the last change's beat, nor
+        any enabled track's cursor (the beat it has emitted up to): a change
+        behind that would disagree with cues already queued. A change exactly
+        at the cursor is fine (within _CURSOR_EPS_BEATS of it), so call this
+        before `advance` on the tick the look-ahead first reaches
+        `from_beat`."""
+        if self._t0 is None:
+            raise RuntimeError("Sequencer.start() has not been called")
+        if bpm <= 0:
+            raise ValueError(f"bpm must be positive, got {bpm}")
+        for tr in self._tracks.values():
+            if tr.on and from_beat < tr.cursor - _CURSOR_EPS_BEATS:
+                raise ValueError(
+                    f"tempo change at beat {from_beat} is behind track "
+                    f"{tr.name}, already emitted up to beat {tr.cursor}")
+        if from_beat < self._segments[-1][0]:
+            raise ValueError(
+                f"tempo change at beat {from_beat} precedes the last change "
+                f"at beat {self._segments[-1][0]}")
+        self._segments.append((from_beat, self.time_at(from_beat), bpm))
 
     # -- control ----------------------------------------------------------
 
@@ -222,15 +284,17 @@ class Sequencer:
                     tr.struck.add(n.key)
         return out
 
-    def disable(self, name: str, at: float) -> list:
+    def disable(self, name: str, at: float, *, purge: bool = True) -> list:
         """Drop the track at `at`: purge its queued cues, then at `at` a
         note-off for every key it has struck since `start()` and CC 64 = 0
         -- whether or not it believes them released, since the purge may
-        have eaten the release (see the module doc)."""
+        have eaten the release (see the module doc). With `purge=False` no
+        MusicPurge is sent, only those releases: for a switch on the grid,
+        once `advance` has brought the track exactly to `at`."""
         tr = self._tracks[name]
         if not tr.on:
             return []
-        out: list = [MusicPurge(self.dev, name)]
+        out: list = [MusicPurge(self.dev, name)] if purge else []
         out += [self._cue(tr, 0x80, key, 0, at) for key in sorted(tr.struck)]
         out.append(self._cue(tr, 0xB0, 64, 0, at))
         tr.on = False

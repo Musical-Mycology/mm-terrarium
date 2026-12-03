@@ -31,7 +31,7 @@ CONTROL_SETUP_HOLD = "Holding in SETUP"
 # purpose. A control child that exits ZERO after this line is the run
 # ending on its own -- run_stack treats it as success, not child-exited.
 # (TestBit under --hold never emits this; self-completing Bits like
-# MetronomeBit always do.)
+# MetronomeBit, done one measure after its eighth round's ending, always do.)
 CONTROL_BIT_COMPLETED = "Bit completed; tearing down"
 
 # A Bit is loaded and about to run -- round 1's CLI-selected Bit (printed

@@ -64,9 +64,10 @@ class Role:
     # should be driven on a device holding this role. True for every role
     # that lets its light idle on that envelope. A Bit that drives cc:11
     # itself must set this False, or the per-tick breath overwrites its own
-    # values on the same lane and the role's light becomes the breath --
-    # MetronomeBit's every-beat pulse (cc:11 60 -> 110 -> 60) is exactly
-    # that case. Declarative data like `scored`: the engine reads the flag,
+    # values on the same lane and the role's light becomes the breath.
+    # MetronomeBit 1.0.0's every-beat cc:11 pulse was that case; Bits whose
+    # light is their own (MetronomeBit 2.0.0, MinigameBit, Rev1Bit) set it
+    # False too. Declarative data like `scored`: the engine reads the flag,
     # never the Bit's internals.
     breath: bool = True
     # Names the instrument-requirement slot (control/instrument.py's

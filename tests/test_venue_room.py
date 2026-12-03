@@ -6,7 +6,6 @@ import tomllib
 
 import pytest
 
-from bits.metronome.metronome_bit import MetronomeBit
 from bits.test.test_bit import TestBit
 from control.builtins import builtin_functions
 from control.cues import fixture_dev
@@ -75,13 +74,6 @@ def test_testbit_loads_on_venue_with_a_two_fixture_room_role():
     gs.load_bit("TestBit")
     role = gs.registration.role_table.roles[room_role_name("VENUE")]
     assert role.capacity == 2
-
-
-def test_metronome_loads_on_venue():
-    gs = GameServer({"MetronomeBit": MetronomeBit},
-                    room_binding=RoomBindingRegistry())
-    gs.room = _venue_room()
-    gs.load_bit("MetronomeBit")
 
 
 class _FiberBit(TestBit):

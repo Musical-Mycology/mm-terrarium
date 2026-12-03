@@ -177,10 +177,9 @@ Tuneshroom that has not been updated to declare its name on hello will:
 - still join and function (capabilities overlap: both instruments declare
   `light.pixels`/`gesture.tap`/`gesture.tilt` at 12 pixels), but
 - lose `audio.mic`, `audio.samples`, and every TUNESHROOM-specific
-  scripted Function (`play_aurora`, `win`, `fireworks_player`,
-  `fail_player`, `metro_pulse_player`, `metro_recovery`) -- none of those
-  are declared on `DEFAULTSHROOM`, so a Bit firing them at a silently-
-  demoted Tuneshroom hits the fire-ladder's load-gap warning path instead
+  scripted Function (`play_aurora`, `win`, `fireworks_player`) -- none of
+  those are declared on `DEFAULTSHROOM`, so a Bit firing them at a
+  silently-demoted Tuneshroom hits the fire-ladder's load-gap warning path instead
   of the real cue.
 
 This is a breaking change gated on a cross-repo follow-up, not a

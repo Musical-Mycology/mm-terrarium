@@ -1,3 +1,5 @@
+Superseded 2026-12-02 by 2026-12-02-metronome-lux-test-bit-design.md
+
 # MetronomeBit -- a call-and-response metronome game for RoomType.DEMO
 
 **Status:** approved design, 2026-08-20. The repo's first production game Bit.

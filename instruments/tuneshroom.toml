@@ -82,33 +82,6 @@ script = [
   { offset = 1.4, midi = [128, 70, 0] },
 ]
 
-[[functions]]
-name = "fail_player"
-kind = "scripted"
-description = "Player's light goes red and dark on a miss"
-script = [
-  { offset = 0.0, midi = [176, 74, 0] },
-  { offset = 1.0, midi = [176, 11, 0] },
-]
-
-[[functions]]
-name = "metro_pulse_player"
-kind = "scripted"
-description = "A non-failed player's every-beat level pulse-then-decay"
-script = [
-  { offset = 0.0, midi = [176, 11, 110] },
-  { offset = 0.15, midi = [176, 11, 60] },
-]
-
-[[functions]]
-name = "metro_recovery"
-kind = "scripted"
-description = "A failed player's green flash and level reset"
-script = [
-  { offset = 0.0, midi = [176, 74, 42] },
-  { offset = 0.0, midi = [176, 11, 60] },
-]
-
 [solo]
   # What a Tuneshroom does with no hub (mm-tuneshroom solo mode).
   [solo.ambient.light]

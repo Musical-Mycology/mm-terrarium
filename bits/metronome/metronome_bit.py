@@ -1,588 +1,706 @@
-"""MetronomeBit: a call-and-response metronome game for the DEMO Room.
+"""MetronomeBit 2.0.0: a single-player, unscored test Bit for Lux Aeterna's
+effect presets.
 
-See docs/superpowers/specs/2026-08-20-metronome-bit-design.md. This module
-carries only the static declarations (roles, manifests, functions) plus the
-lifecycle scaffolding later tasks fill in -- no gameplay logic yet.
+One Tuneshroom player (an ie<N> device, the `player` role) and one Dev Tower
+(a devtower<N> device, the `devtower` role), both unscored JAM roles of
+capacity 1, sorted by dev id in admits() as BeatsBit does; anything else
+falls through to its own solo role. The role is `devtower`, not `tower`,
+because the MIDITEST Room's fixture is already called `tower`. The game
+plays with no Dev Tower: every _dt fire is skipped and the shroom stands in
+for the grid lights (pulse_pl, beat_pl). Either device may join at any
+time, or replace the one seated; its next beat's fires reach it, and a
+device seated once a gain has gone out is sent the gain in force with that
+beat, once.
+
+Every light is a Lux Aeterna preset instance (lights.py's PLAYER_LIGHT and
+DEVTOWER_LIGHT) driven through a declared Function (lights.function_table).
+The music plays from the MIDITEST Room's flsyn: three parts, the General
+MIDI drum kit, synth bass 1 and a saw lead, each with a cc 7 volume lane.
+
+The beat grid. Start puts grid beat 0 half a second ahead. Beats 0 to 3
+are a count-in measure; round r (0 to 7) is beats 4 + 16r to 19 + 16r:
+presentation (+0..+3, the whole Tower flashes white), answer (+4..+7, the
+dim bar pulse), ending (+8..+15, half-time drums). A round's tempo comes from
+the round before it (rounds.next_bpm) and takes effect on its first
+downbeat. fires(at) walks the grid one whole beat at a time, in order, as
+far as the Sequencer's look-ahead reaches: for each beat it first advances
+the music to exactly that beat, then does that beat's work (a round close
+still owed, the tempo change, the track switches, the beat's light). So a
+stalled tick, however late, emits every beat once and in grid order, and
+set_bpm never lands behind a track's cursor. The track switches are on the
+grid, where the walk has advanced the track exactly, so they purge nothing
+(Sequencer.disable(purge=False)): a purge would drop the drums still queued
+for the look-ahead before the switch. Every light is stamped with its own
+beat's time plus the calibrated light delay.
+
+Judging. The seated player's tap, swing or squeeze is judged at its own
+moment, `at - cue_horizon` (Control has already put the device's sensed_at
+stamp, or its own clock for an unsynced -1 stamp, into `at`), against the
+open round's four answer beats with control.beat_judge: slot k is half a
+beat either side of answer beat k's delayed time. The first gesture in a
+slot is its verdict, a hit or a miss, lit at the handler's `at`; anything
+else (another slot's second gesture, outside the four slots, before Start,
+after the end) plays the shroom's idle effect. A slot nobody answered is
+closed as a miss by the walk once its slot_close time is a horizon behind
+`at`, stamped at that time; with no Dev Tower seated it shows as the
+shroom's dim red miss_pl, as a judged miss does. The walk takes slot closes and grid beats in
+the order a 44 Hz tick would, so a stall gives the same cues. A round closes
+once all four slots have a verdict, long before its next downbeat; that
+downbeat closes any slot still open anyway, so set_bpm always has a tempo.
+
+Endings. A closed round's ending (rounds.ending_for: a gesture reward, a
+generic level g4 to g1, or None for no hits) plays four pulses on the
+ending's half notes, ending beats 0, 2, 4 and 6, each pulse n the
+end_<key>_p<n>_dt and _pl Functions; the next round's downbeat (for round
+8, END_BEAT, one measure before done) fires end_stop_dt and end_stop_pl to
+put both devices back to rest. A _dt fire is skipped with no Dev Tower
+seated, a _pl one with no player. Each is stamped with its own beat plus
+the light delay. A pulse whose beat the walk emitted before the round
+closed (a silent last slot closes just after the walk passes the ending's
+downbeat) fires as the round closes, stamped with its own beat.
+
+Tilt. The seated player's tilt angle (args[1], in degrees) maps through
+rounds.tilt_level to a level from 0.2 (upright) to 1.0 (80 degrees and
+past). In the count-in, presentation and answer phases (the phase of the
+tilt's moment, `at - cue_horizon`, as for a gesture) the handler sends the
+level to the GAIN_CC lane of the player and of the Dev Tower if seated, as
+LightCues at `at` (or at the last gain cue's own time if that is later,
+so a restore the walk stamped with the light delay never overrides it), and
+to the music through Sequencer.set_master. This is where the Bit emits a
+light cue itself: a gain is a continuous control, not an effect. The
+gain_20, gain_60 and gain_100 Functions are for an operator only. A tilt
+whose 7-bit gain equals the last one sent to the devices (by the handler or
+the walk) sends nothing. In an ending a tilt sends nothing but is remembered: the
+walk sends gain 127 and master 1.0 at each ending's first beat and, at the
+next round's first beat, the level for the last angle received, each gain
+stamped with the beat plus the light delay and each master with the beat,
+so a stall gives the same cues as ticking. At the edges the walk's progress
+counts as well as the moment: a tilt still in the answer once the walk has
+sent the ending counts as the ending's, so it can never dim it; and a tilt
+in an ending once the walk has sent the next round's restore is sent at
+once, never stamped before that restore (the last round has none). Before
+Start and after the last
+ending (no music to scale) a tilt sets the light gain only; Start sets the
+master to the level tilted before it, so the music comes in at it.
 """
 
 from __future__ import annotations
 
-import logging
-import random
+import math
+import re
+from numbers import Real
+from pathlib import Path
 
-from control.bit import Bit
-from control.cues import ROOM, TARGET, FireFunction
+from control.beat_judge import beat_error, is_hit, slot_close, slot_index
+from control.bit import MEAN_TAP_DELAY_S, Bit
+from control.cues import ROOM, FireFunction, LightCue, MusicCue
+from control.functions import FunctionTable
+from control.midifile import read_midi_file
 from control.roles import Role, RoleClass, RoleTable
-from control.functions import (
-    Condition,
-    ConditionSource,
-    ScriptStep,
-    Function,
-    FunctionTable,
-    FunctionTarget,
-)
+from control.sequencer import Sequencer
 
-logger = logging.getLogger(__name__)
+from .lights import (CC, DEVTOWER_LIGHT, DEVTOWER_ZONES, GAIN_CC,
+                     PLAYER_LIGHT, PULSES, function_table)
+from .rounds import (BEATS_PER_MEASURE, ROUND_MEASURES, ROUNDS, START_BPM,
+                     Verdict, ending_for, next_bpm, tilt_level)
 
+PLAYER_NODE = "METRO_PLAYER_NODE"
+DEVTOWER_NODE = "METRO_DEVTOWER_NODE"
 
-def _fireworks_script():
-    """12 flashes over ~1.4 s, seeded so every build is identical."""
-    rng = random.Random(2026)
-    steps = []
-    for i in range(12):
-        t = i * 0.12
-        pitch = rng.randrange(48, 84)
-        steps.append(ScriptStep(t, (TARGET, 0xB0, 70, rng.randrange(0, 128))))
-        steps.append(ScriptStep(t, (TARGET, 0x90, pitch, 100)))
-        steps.append(ScriptStep(t + 0.08, (TARGET, 0x80, pitch, 0)))
-    return tuple(steps)
+# The devices that take part: ie1, ie2, ... and devtower1, devtower2, ...
+PLAYER_DEV_RE = re.compile(r"ie\d+")
+DEVTOWER_DEV_RE = re.compile(r"devtower\d+")
 
+# The Room's flsyn parts, list index = part: General MIDI programs numbered
+# from 0, or None for the drum kit, which takes no program.
+DRUM_PART = 0
+BASS_PART = 1
+LEAD_PART = 2
+PART_PROGRAMS = (None,          # the drum kit, for drums and drums_half
+                 38,            # synth bass 1, for bass
+                 81)            # lead 2 (sawtooth)
 
-def _tri(x: float) -> float:
-    f = x % 1.0
-    return 2 * f if f < 0.5 else 2 * (1 - f)
+# The music: bit.toml's [assets] key and the part it plays on, each a loop.
+TRACKS = (("drums", DRUM_PART), ("drums_half", DRUM_PART),
+          ("bass", BASS_PART))
+_ASSETS = Path(__file__).parent / "assets"  # a Bit built with no config
 
+# -- the grid: pure arithmetic over grid beats --------------------------------
 
-def _finale_script():
-    steps = [
-        ScriptStep(0.0, (TARGET, 0xC0, 89, 0)),
-        ScriptStep(0.0, (TARGET, 0xB0, 21, 127)),
-        ScriptStep(0.0, (TARGET, 0xB0, 11, 0)),
-        ScriptStep(0.1, (TARGET, 0x90, 57, 100)),
-    ]
-    for i in range(20):
-        t = 0.5 * (i + 1)
-        value = int(127 * _tri(i / 10.0))
-        steps.append(ScriptStep(t, (TARGET, 0xB0, 74, value)))
-    steps.append(ScriptStep(10.0, (TARGET, 0x80, 57, 0)))
-    steps.append(ScriptStep(10.0, (TARGET, 0xB0, 21, 0)))
-    steps.append(ScriptStep(10.0, (TARGET, 0xB0, 11, LEVEL_BASE)))
-    return tuple(steps)
+START_DELAY_S = 0.5     # Start puts grid beat 0 this far ahead
+COUNTIN_BEATS = BEATS_PER_MEASURE
+ROUND_BEATS = BEATS_PER_MEASURE * ROUND_MEASURES
+ANSWER_OFF = BEATS_PER_MEASURE          # a round's answer measure, in beats
+ENDING_OFF = 2 * BEATS_PER_MEASURE      # its ending
+PULSE_BEATS = 2                         # an ending pulse on each half note
+END_BEAT = COUNTIN_BEATS + ROUNDS * ROUND_BEATS     # round 8's ending is over
+DONE_BEAT = END_BEAT + BEATS_PER_MEASURE            # update() returns True
 
 
-BEAT_S = 0.6                 # 100 BPM
-BEATS_PER_CYCLE = 8          # 4 call + 4 wait: call beats are the first half
-CYCLES = 4
-# luxaeterna plays a 1.5 s `sys:loaded` adoption ceremony on the player's
-# own strip the moment the role is granted (luxaeterna synth/status.py
-# _sig_loaded: a flash and two soft green pulses). Its brightness swamps
-# this Bit's own every-beat pulse, so the count-in has to start after it --
-# a human sees no beat under it, and the harness's synthetic player
-# (harness/beat_tapper.py) locks onto the ceremony's pulses instead of the
-# beat grid, which is what the live run of 2026-09-08 (runs/20260908-214919)
-# did. The run only begins once the last scored player has joined, so
-# clearing 1.5 s from the run's own start clears every player's ceremony.
-WELCOME_S = 1.5
-LEAD_IN_S = WELCOME_S + BEAT_S
-TOLERANCE_S = 0.050
-INPUT_OFFSET_S = 0.0         # calibration knob, subtracted from tap `at`
-JUDGE_SLACK_S = 0.050
-FINALE_S = 10.0
-CLICK_KEY, HARD_VEL, SOFT_VEL = 76, 120, 65
-FAIL_KEY, FAIL_VEL = 33, 110
-PROG_CLICK, PROG_FAIL, PROG_PAD = 115, 38, 89
-GREEN_CC, RED_CC = 42, 0     # cc:74 hue values (~0.33 green, 0.0 red)
-LEVEL_BASE, LEVEL_PULSE = 60, 110   # cc:11 neutral vs on-beat pulse
-BLOOM_HUE_CC = 70            # bloom hue lane, separate from aurora's 74
-RAINBOW_LEVEL_CC = 21        # room rainbow's level lane (finale only)
+def round_start(r: int) -> int:
+    """Round r's first downbeat (r from 0)."""
+    return COUNTIN_BEATS + r * ROUND_BEATS
+
+
+def phase_of(beat: float) -> tuple[str, int]:
+    """("countin" | "presentation" | "answer" | "ending" | "done", round)
+    for a grid beat of a started game. Anything before the first round is
+    the count-in; anything from END_BEAT on is done, in the last round."""
+    if beat < COUNTIN_BEATS:
+        return "countin", 0
+    if beat >= END_BEAT:
+        return "done", ROUNDS - 1
+    r, off = divmod(beat - COUNTIN_BEATS, ROUND_BEATS)
+    if off < ANSWER_OFF:
+        return "presentation", int(r)
+    if off < ENDING_OFF:
+        return "answer", int(r)
+    return "ending", int(r)
+
+
+def ending_pulse(beat: int) -> tuple[int, int] | None:
+    """(round, pulse n from 1) when whole grid beat `beat` is pulse n of a
+    round's ending, else None."""
+    phase, r = phase_of(beat)
+    if phase != "ending":
+        return None
+    n, off = divmod(beat - round_start(r) - ENDING_OFF, PULSE_BEATS)
+    return (r, n + 1) if off == 0 else None
+
+
+def pulse_beat(r: int, n: int) -> int:
+    """The grid beat of pulse n (from 1) of round r's ending."""
+    return round_start(r) + ENDING_OFF + PULSE_BEATS * (n - 1)
+
+
+def beat_light(beat: int) -> str | None:
+    """The light on whole grid beat `beat`: "beat" (the white flash) in a
+    presentation measure, "pulse" (the dim pulse) in the count-in and an
+    answer measure, else None."""
+    phase, _ = phase_of(beat)
+    if phase == "presentation":
+        return "beat"
+    if phase in ("countin", "answer"):
+        return "pulse"
+    return None
+
+
+GESTURES = ("tap", "swing", "squeeze")
+SLOTS = BEATS_PER_MEASURE       # answer slots per round, one per answer beat
+ERRORS_KEPT = 8                 # status()'s errors_ms, the latest signed errors
+TILT_PHASES = ("countin", "presentation", "answer")     # tilt acts in these
+
+
+# The Function each beat light fires: with a Dev Tower seated, then without.
+_DT_LIGHT = {"beat": "beat_dt", "pulse": "barpulse_dt"}
+_PL_LIGHT = {"beat": "beat_pl", "pulse": "pulse_pl"}
 
 
 class MetronomeBit(Bit):
-    version = "0.1"
-    room_types = {"DEMO", "VENUE"}
+    version = "2.0.0"
+    room_types = {"MIDITEST"}
 
-    BEAT_S = BEAT_S
-    BEATS_PER_CYCLE = BEATS_PER_CYCLE
-    CYCLES = CYCLES
-    WELCOME_S = WELCOME_S
-    LEAD_IN_S = LEAD_IN_S
-    TOLERANCE_S = TOLERANCE_S
-    INPUT_OFFSET_S = INPUT_OFFSET_S
-    JUDGE_SLACK_S = JUDGE_SLACK_S
-    FINALE_S = FINALE_S
-    CLICK_KEY, HARD_VEL, SOFT_VEL = CLICK_KEY, HARD_VEL, SOFT_VEL
-    FAIL_KEY, FAIL_VEL = FAIL_KEY, FAIL_VEL
-    PROG_CLICK, PROG_FAIL, PROG_PAD = PROG_CLICK, PROG_FAIL, PROG_PAD
-    GREEN_CC, RED_CC = GREEN_CC, RED_CC
-    LEVEL_BASE, LEVEL_PULSE = LEVEL_BASE, LEVEL_PULSE
-    BLOOM_HUE_CC = BLOOM_HUE_CC
-    RAINBOW_LEVEL_CC = RAINBOW_LEVEL_CC
-
-    def __init__(self, config=None):
+    def __init__(self, config=None) -> None:
         super().__init__(config)
-        if config and config.rhythm:
-            r = config.rhythm
-            self.BEAT_S = 60.0 / r.bpm
-            self.LEAD_IN_S = self.WELCOME_S + self.BEAT_S
-            self.BEATS_PER_CYCLE = r.beats_per_cycle
-            self.CYCLES = r.cycles
-            self.TOLERANCE_S = r.grading_window_ms / 1000.0
-            self.INPUT_OFFSET_S = r.input_offset_ms / 1000.0
-        self._players: list[str] = []
-        self._rotation: list[str] = []
-        self._t0 = None
-        self._next_beat = 0
-        self._elapsed = 0.0
+        self.player: str | None = None      # the seated ie<N>
+        self.devtower: str | None = None    # the seated devtower<N>
+        self._seq = Sequencer(START_BPM)
+        for name, part in TRACKS:
+            path = (_ASSETS / f"{name}.mid" if self.config is None
+                    else self.config.asset_path(name))
+            self._seq.add_track(name, read_midi_file(path), part=part,
+                                loop=True)
+        self._started = False
         self._done = False
-        self._successes: dict[str, int] = {}
-        self._phrases: dict[int, dict] = {}
-        self._judged_cycles = 0
-        self._finale_end = None
-        self._tap_errors_ms: list[float] = []
-        self._pending_fires: list = []
-        self._failed_devs: set = set()
+        self._now = 0.0                 # the latest `at` fires() was given
+        self._next_beat = 0             # the next whole grid beat to emit
+        self._bpms: list[int] = [START_BPM]     # round r's tempo at index r
+        self._rounds: list[dict] = []           # each closed round's result
+        self._endings: list[str | None] = []    # each closed round's ending
+        # Judging: round r's four answer slots at index r, each its Verdict
+        # or None while open; and the latest signed timing errors in ms.
+        self._slots: list[list[Verdict | None]] = [
+            [None] * SLOTS for _ in range(ROUNDS)]
+        self._errors_ms: list[float] = []
+        # Tilt: the last usable angle received (0 before any) and its level
+        # (1.0 before any), and the 7-bit gain last sent to the devices, by
+        # the handler or the walk (None before any).
+        self._tilt: float = 0
+        self._level = 1.0
+        self._sent_gain: int | None = None
+        # The `when` of the latest gain cue sent (-inf before any): a
+        # handler's gain is never stamped before it.
+        self._gain_when = -math.inf
+        # Devices seated after a gain went out have never had it: each is
+        # owed the gain in force with its next beat (_beat).
+        self._gain_owed: set[str] = set()
+
+    # -- declarations -----------------------------------------------------
 
     @property
     def role_table(self) -> RoleTable:
-        player = Role(
-            name="player",
-            role_class=RoleClass.UNIQUE,
-            capacity=2,
-            scored=True,
-            uses=["tap"],
-            # This Bit drives cc:11 itself, every beat (metro_pulse_player:
-            # 60 -> 110, back to 60 after 150 ms). Control's breath is on
-            # the same lane and is fed on every tick, so leaving it on
-            # overwrites the pulse within a frame or two and the player's
-            # light is the breath, not the beat -- see the 20260908-214919
-            # run, where no tap ever landed because no beat was visible.
-            breath=False,
-            light_manifest={
-                "instruments": [
-                    {"instrument": "aurora", "target": "primary",
-                     "params": {"hue": 0.33, "level": 0.47},
-                     "lanes": [{"source": "cc:74", "dest": "hue"},
-                               {"source": "cc:11", "dest": "level"}]},
-                    {"instrument": "bloom", "target": "primary",
-                     "params": {"hue": 0.33},
-                     "lanes": [{"source": "note", "dest": "trigger"},
-                               {"source": "cc:70", "dest": "hue"}]},
-                ],
-            },
-        )
-        roles = {"player": player}
-        node_map = {"METRO_PLAYER_NODE": ["player"]}
-        return RoleTable(roles=roles, node_map=node_map)
+        player = Role(name="player", role_class=RoleClass.JAM, capacity=1,
+                      scored=False, uses=["tap", "swing", "squeeze", "tilt"],
+                      breath=False, light_manifest=PLAYER_LIGHT)
+        devtower = Role(name="devtower", role_class=RoleClass.JAM, capacity=1,
+                        scored=False, breath=False, zones=DEVTOWER_ZONES,
+                        light_manifest=DEVTOWER_LIGHT)
+        return RoleTable(roles={"player": player, "devtower": devtower},
+                         node_map={PLAYER_NODE: ["player"],
+                                   DEVTOWER_NODE: ["devtower"]})
 
     def room_manifests(self) -> tuple[dict, dict]:
-        room_light = {
-            "instruments": [
-                {"instrument": "aurora", "target": "primary",
-                 "params": {"hue": 0.33, "level": 0.47},
-                 "lanes": [{"source": "cc:74", "dest": "hue"},
-                           {"source": "cc:11", "dest": "level"}]},
-                {"instrument": "bloom", "target": "primary",
-                 "params": {"hue": 0.33},
-                 "lanes": [{"source": "note", "dest": "trigger"},
-                           {"source": "cc:70", "dest": "hue"}]},
-                {"instrument": "rainbow", "target": "primary",
-                 "params": {"hue": 0.0, "level": 0.0, "span": 1.0,
-                           "speed": 0.05},
-                 "lanes": [{"source": "cc:21", "dest": "level"}]},
-            ],
-        }
-        room_ugen = {
-            "instruments": [
-                {"instrument": "flsyn", "program": 115,
-                 "lanes": [{"source": "cc:74", "dest": "cc:74"},
-                           {"source": "cc:11", "dest": "cc:11"}]},
-            ],
-        }
-        return room_light, room_ugen
+        volume = {"source": "cc:7", "dest": "cc:7"}
+        ugen = {"instruments": [
+            {"instrument": "flsyn", "drums": True, "lanes": [volume]}
+            if program is None else
+            {"instrument": "flsyn", "program": program, "lanes": [volume]}
+            for program in PART_PROGRAMS
+        ]}
+        return {}, ugen
 
     @property
     def function_table(self) -> FunctionTable:
-        def _adjudicated(name: str, description: str) -> Condition:
-            return Condition(name=name, description=description,
-                             source=ConditionSource.BIT_ADJUDICATED)
+        return function_table()
 
-        return FunctionTable(functions={
-            "fireworks_player": Function(
-                name="fireworks_player",
-                description="Celebratory flashes on the player who nailed it",
-                target=FunctionTarget.DEVICE,
-                condition=_adjudicated(
-                    "phrase_success", "Player matches the call phrase"),
-                script=_fireworks_script(),
-            ),
-            "fireworks_room": Function(
-                name="fireworks_room",
-                description="Celebratory flashes across the Room",
-                target=FunctionTarget.ROOM,
-                condition=_adjudicated(
-                    "phrase_success", "Player matches the call phrase"),
-                script=_fireworks_script(),
-            ),
-            "fail_player": Function(
-                name="fail_player",
-                description="Player's light goes red and dark on a miss",
-                target=FunctionTarget.DEVICE,
-                condition=_adjudicated(
-                    "phrase_fail", "Player misses the call phrase"),
-                script=(
-                    ScriptStep(0.0, (TARGET, 0xB0, 74, RED_CC)),
-                    ScriptStep(1.0, (TARGET, 0xB0, 11, 0)),
-                ),
-            ),
-            "fail_room": Function(
-                name="fail_room",
-                description="Room flashes a fail cue and restores the click",
-                target=FunctionTarget.ROOM,
-                condition=_adjudicated(
-                    "phrase_fail", "Player misses the call phrase"),
-                script=(
-                    ScriptStep(0.0, (TARGET, 0xC0, PROG_FAIL, 0)),
-                    ScriptStep(0.0, (TARGET, 0xB0, 74, RED_CC)),
-                    ScriptStep(0.05, (TARGET, 0x90, FAIL_KEY, FAIL_VEL)),
-                    ScriptStep(0.9, (TARGET, 0x80, FAIL_KEY, 0)),
-                    ScriptStep(1.0, (TARGET, 0xC0, PROG_CLICK, 0)),
-                ),
-            ),
-            "finale": Function(
-                name="finale",
-                description="Closing rainbow sweep and pad after the last cycle",
-                target=FunctionTarget.ROOM,
-                condition=_adjudicated(
-                    "run_complete", "All cycles finished"),
-                script=_finale_script(),
-            ),
-            # The beat-grid schedule: fired once per beat from fires(at),
-            # each stamped with its own beat's grid time (FireFunction.at),
-            # not the tick's `at`. Byte-equivalent to the old _beat_cues(k)'s
-            # LightCue output -- same devs, same statuses, same data, same
-            # relative offsets -- just reached through a declared Function
-            # fire instead of a raw cue.
-            "metro_downbeat": Function(
-                name="metro_downbeat",
-                description="Hard click plus the green cc:74 flash on the "
-                            "downbeat of every cycle",
-                target=FunctionTarget.ROOM,
-                condition=_adjudicated(
-                    "beat_downbeat", "Global beat index is on a cycle's "
-                    "downbeat (pos 0)"),
-                script=(
-                    ScriptStep(0.0, (TARGET, 0x90, CLICK_KEY, HARD_VEL)),
-                    ScriptStep(0.0, (TARGET, 0xB0, 74, GREEN_CC)),
-                    ScriptStep(0.1, (TARGET, 0x80, CLICK_KEY, 0)),
-                ),
-            ),
-            "metro_click": Function(
-                name="metro_click",
-                description="Soft click on a cycle's call beats after the "
-                            "downbeat",
-                target=FunctionTarget.ROOM,
-                condition=_adjudicated(
-                    "beat_call", "Global beat index is a call beat after "
-                    "the downbeat (pos 1 up to CALL_BEATS - 1)"),
-                script=(
-                    ScriptStep(0.0, (TARGET, 0x90, CLICK_KEY, SOFT_VEL)),
-                    ScriptStep(0.1, (TARGET, 0x80, CLICK_KEY, 0)),
-                ),
-            ),
-            "metro_pulse_room": Function(
-                name="metro_pulse_room",
-                description="Room's every-beat level pulse-then-decay",
-                target=FunctionTarget.ROOM,
-                condition=_adjudicated(
-                    "beat_pulse", "Every beat, while the Room is not "
-                    "failed"),
-                script=(
-                    ScriptStep(0.0, (TARGET, 0xB0, 11, LEVEL_PULSE)),
-                    ScriptStep(0.15, (TARGET, 0xB0, 11, LEVEL_BASE)),
-                ),
-            ),
-            "metro_pulse_player": Function(
-                name="metro_pulse_player",
-                description="A non-failed player's every-beat level "
-                            "pulse-then-decay",
-                target=FunctionTarget.DEVICE,
-                condition=_adjudicated(
-                    "beat_pulse", "Every beat, for each player not "
-                    "currently failed"),
-                script=(
-                    ScriptStep(0.0, (TARGET, 0xB0, 11, LEVEL_PULSE)),
-                    ScriptStep(0.15, (TARGET, 0xB0, 11, LEVEL_BASE)),
-                ),
-            ),
-            "metro_recovery": Function(
-                name="metro_recovery",
-                description="A failed player's green flash and level reset "
-                            "when their turn comes back around",
-                target=FunctionTarget.DEVICE,
-                condition=_adjudicated(
-                    "beat_recovery", "The turn dev's downbeat, after a "
-                    "previous cycle's fail"),
-                script=(
-                    ScriptStep(0.0, (TARGET, 0xB0, 74, GREEN_CC)),
-                    ScriptStep(0.0, (TARGET, 0xB0, 11, LEVEL_BASE)),
-                ),
-            ),
-        })
-
-    def on_setup_enter(self) -> None:
-        pass
-
-    def on_run_start(self) -> None:
-        self._rotation = list(self._players)
-        self._t0 = None
-        self._next_beat = 0
-        self._elapsed = 0.0
-        self._done = False
-        self._successes = {}
-        self._phrases = {}
-        self._judged_cycles = 0
-        self._finale_end = None
-        self._tap_errors_ms = []
-        self._pending_fires = []
-        self._failed_devs = set()
+    def admits(self, dev: str, role_name: str) -> bool:
+        if role_name == "player":
+            return PLAYER_DEV_RE.fullmatch(dev) is not None
+        if role_name == "devtower":
+            return DEVTOWER_DEV_RE.fullmatch(dev) is not None
+        return True
 
     def on_join(self, dev: str, role_name: str) -> None:
+        """Seat `dev` at any time. A device rejoining into another role
+        gives up the seat it held; a later devtower takes the seat from the
+        one before it, which simply gets no more fires; so does a later
+        player. A device seated once a gain has gone out is owed it with its
+        next beat."""
+        if self.player == dev:
+            self.player = None
+        if self.devtower == dev:
+            self.devtower = None
+        self._gain_owed.discard(dev)
         if role_name == "player":
-            self._players.append(dev)
+            self.player = dev
+        elif role_name == "devtower":
+            self.devtower = dev
+        else:
+            return
+        if self._sent_gain is not None:
+            self._gain_owed.add(dev)
 
-    def update(self, dt: float) -> bool:
-        self._elapsed += dt
-        return self._done
+    # -- the Console ------------------------------------------------------
 
-    def on_complete(self) -> None:
-        pass
+    def actions(self) -> dict:
+        return {"start": ("Start", self._on_start)}
 
-    def on_unload(self) -> None:
-        pass
-
-    def result(self) -> dict:
-        return {"phrases": self.CYCLES, "successes": dict(self._successes)}
+    def _on_start(self, at: float) -> list | str:
+        """Grid beat 0 START_DELAY_S after `at`; the melodic programs
+        restored (the lobby reprograms part 0). The music comes in on beat
+        0, from the grid walk."""
+        if self._started:
+            return "already started"
+        self._started = True
+        self._seq.start(at + START_DELAY_S)
+        # The music comes in at the level tilted before Start: every track's
+        # cc 7 goes out scaled when the walk enables it on beat 0, so the
+        # cues set_master returns here would only repeat that early.
+        self._seq.set_master(self._level, at)
+        out: list = [MusicCue(ROOM, 0xC0 | part, program, 0, when=at)
+                     for part, program in enumerate(PART_PROGRAMS)
+                     if program is not None]
+        return out + self._walk(at)
 
     def status(self) -> dict:
-        cycle = self._judged_cycles if self._judged_cycles < self.CYCLES else self.CYCLES - 1
-        return {
-            "turn": self._turn_dev(cycle),
-            "cycle": cycle,
-            "judged_cycles": self._judged_cycles,
-            "elapsed": round(self._elapsed, 3),
-            "done": self._done,
-            "tap_errors_ms": list(self._tap_errors_ms[-8:]),
-        }
+        if self._started:
+            phase, r = phase_of(self._seq.beat_at(self._now))
+            state = "done" if phase == "done" else "playing"
+        else:
+            phase, r, state = "idle", 0, "waiting"
+        verdicts = ["-" if v is None else "hit" if v[0] else "miss"
+                    for v in self._slots[r]]
+        return {"state": state, "round": r + 1, "phase": phase,
+                "bpm": self._bpms[min(r, len(self._bpms) - 1)],
+                "verdicts": verdicts, "tilt": round(self._tilt),
+                "level": round(self._level, 3),
+                "errors_ms": list(self._errors_ms)}
+
+    def result(self) -> dict:
+        """Each closed round's hits, gestures and tempo; final_bpm is the
+        tempo of the last round played (START_BPM before any closes)."""
+        return {"rounds": [dict(r) for r in self._rounds],
+                "final_bpm": (self._rounds[-1]["bpm"] if self._rounds
+                              else START_BPM)}
+
+    # -- the player's gestures ----------------------------------------------
 
     def verb_handlers(self) -> dict:
-        return {"tap": self._on_tap}
+        handlers = {g: (lambda dev, args, at, g=g: self._on_gesture(g, dev, at))
+                    for g in GESTURES}
+        handlers["tilt"] = self._on_tilt
+        return handlers
 
-    def _turn_dev(self, cycle: int) -> str | None:
-        if not self._rotation:
-            return None
-        return self._rotation[cycle % len(self._rotation)]
-
-    def _phrase_for(self, cycle: int) -> dict:
-        if cycle not in self._phrases:
-            self._phrases[cycle] = {"cycle": cycle, "hits": set(), "spoiled": False}
-        return self._phrases[cycle]
-
-    def _current_cycle(self, t: float) -> int | None:
-        if self._t0 is None:
-            return None
-        dt = t - self._t0
-        if dt < -self.TOLERANCE_S:
-            return None
-        last_grid = self._grid(self.CYCLES * self.BEATS_PER_CYCLE - 1)
-        if t > last_grid + self.TOLERANCE_S:
-            return None
-        k = dt / self.BEAT_S
-        cycle = int(k // self.BEATS_PER_CYCLE)
-        if cycle < 0:
-            cycle = 0
-        if cycle >= self.CYCLES:
-            cycle = self.CYCLES - 1
-        # Floor division alone always lands on the right cycle here: cycle
-        # spacing (BEAT_S == 0.6s) is far larger than TOLERANCE_S (0.05s),
-        # so a tap within tolerance of cycle c's last wait beat can never
-        # cross into the beat-index range of cycle c+1. This would only
-        # matter if TOLERANCE_S approached BEAT_S.
-        return cycle
-
-    @property
-    def CALL_BEATS(self) -> int:
-        """Call beats open each cycle; the rest are the answer (wait)
-        beats the turn player taps. An even split: 4+4 at the default 8,
-        2+2 at 4. Derived, not a separate knob, so `[rhythm]
-        beats_per_cycle` alone sets the cycle's shape."""
-        return self.BEATS_PER_CYCLE // 2
-
-    @property
-    def WAIT_BEATS(self) -> int:
-        return self.BEATS_PER_CYCLE - self.CALL_BEATS
-
-    def _on_tap(self, dev: str, args: list, at: float) -> list:
-        if self._t0 is None or self._done:
+    def _on_tilt(self, dev: str, args, at) -> list:
+        """The seated player's tilt, args[1] degrees, at its moment `at -
+        cue_horizon`: remembered, then in the count-in, presentation or
+        answer phase the gain on both devices and the music's master, at
+        `at`; before Start or after the last ending the gain only; in an
+        ending, or in the answer once the walk has sent the ending, nothing
+        (the walk restores it at the next round, or _late_restore if that
+        restore has gone already). [] when
+        the 7-bit gain is unchanged from the last one sent. Anyone else's
+        tilt, a missing or non-numeric angle, or an unusable `at` is []
+        and changes nothing; an out-of-range number is tilt_level's."""
+        if self.player is None or dev != self.player:
             return []
-        # `at` is the presentation time of this tap's consequence: the
-        # device's own stamp plus the installation's cue_horizon (stamped
-        # on this Bit by GameServer.load_bit). The beat grid is in
-        # presentation time too, and each beat is PRESENTED at its
-        # gridpoint, so the tap's own moment is `at - cue_horizon`. The
-        # 2026-08-20 design claimed the horizon cancelled here; it cancels
-        # for this Bit's own cues, not for input (spec 2026-09-08 section
-        # 1.3). INPUT_OFFSET_S stays what it was: a knob for real
-        # input-path latency, not for the horizon.
-        t = at - self.cue_horizon - self.INPUT_OFFSET_S
-        cycle = self._current_cycle(t)
-        if cycle is None or dev != self._turn_dev(cycle):
+        try:
+            at = float(at)
+            angle = args[1]
+        except (TypeError, ValueError, OverflowError, IndexError, KeyError):
             return []
-        phrase = self._phrase_for(cycle)
-        # nearest wait-beat gridpoint of this cycle
-        best_w, best_err = None, None
-        for w in range(self.WAIT_BEATS):
-            err = t - self._grid(
-                cycle * self.BEATS_PER_CYCLE + self.CALL_BEATS + w)
-            if best_err is None or abs(err) < abs(best_err):
-                best_w, best_err = w, err
-        self._tap_errors_ms.append(round(best_err * 1000.0, 1))
-        logger.info("tap %s cycle %d beat %d err %+.1f ms",
-                    dev, cycle, best_w, best_err * 1000.0)
-        if abs(best_err) <= self.TOLERANCE_S:
-            phrase["hits"].add(best_w)
+        if not math.isfinite(at) or not _usable_angle(angle):
+            return []
+        self._tilt, self._level = angle, tilt_level(angle)
+        value = round(self._level * 127)
+        if self._started:
+            phase, r = phase_of(self._seq.beat_at(at - self.cue_horizon))
+            # The walk runs a look-ahead early: once it has sent round r's
+            # ending (gain 127, master 1.0), a tilt still in the answer would
+            # land after it and dim the ending, so it counts as the ending's.
+            if (phase == "answer"
+                    and self._next_beat > round_start(r) + ENDING_OFF):
+                phase = "ending"
+            if phase == "ending":
+                return self._late_restore(r, value, at)
+            music = phase in TILT_PHASES
         else:
-            phrase["spoiled"] = True
-        return []
-
-    def _grid(self, k: int) -> float:
-        """Absolute O2 time of global beat index `k`
-        (0..CYCLES * BEATS_PER_CYCLE - 1)."""
-        return self._t0 + k * self.BEAT_S
-
-    def _beat_fires(self, k: int) -> list:
-        """FireFunctions for global beat `k`, each stamped with that beat's
-        own grid time (`at=self._grid(k)`) rather than the dispatching
-        fires(at) call's `at`, reached through FireFunction.at instead of
-        the LightCue.when the pre-Function version of this Bit used. One
-        deliberate departure from that byte-for-byte equivalence: see the
-        metro_recovery block below, which used to fire on every downbeat and
-        cancel that beat's own pulse.
-        """
-        t = self._grid(k)
-        pos = k % self.BEATS_PER_CYCLE
-        out = []
-
-        # A cycle's downbeat brings its turn dev back from a previous
-        # failure: green again, level back to base (metro_recovery). Emitted
-        # BEFORE the pulse below and only for a dev that actually failed,
-        # both for the same reason -- metro_recovery writes cc:11 too, the
-        # very lane the pulse uses, so an unconditional recovery on every
-        # downbeat overwrote that beat's pulse with LEVEL_BASE and the turn
-        # player's downbeat was the one beat of their cycle that did not
-        # show. Ordered first, the recovery is what the pulse rises FROM.
-        if pos == 0:
-            dev = self._turn_dev(k // self.BEATS_PER_CYCLE)
-            if dev is not None and dev in self._failed_devs:
-                self._failed_devs.discard(dev)
-                out.append(FireFunction("metro_recovery", dev=dev, at=t))
-
-        # Every beat: level pulse-then-decay on ROOM and every non-failed
-        # player (metro_pulse_room / metro_pulse_player scripts).
-        for dev in [ROOM, *self._rotation]:
-            if dev in self._failed_devs:
-                continue
-            if dev == ROOM:
-                out.append(FireFunction("metro_pulse_room", at=t))
-            else:
-                out.append(FireFunction("metro_pulse_player", dev=dev, at=t))
-
-        # Call beats (0..CALL_BEATS-1): click, hard + green flash on the
-        # downbeat, soft otherwise (metro_downbeat / metro_click scripts).
-        if pos == 0:
-            out.append(FireFunction("metro_downbeat", at=t))
-        elif pos < self.CALL_BEATS:
-            out.append(FireFunction("metro_click", at=t))
-
+            music = False
+        if value == self._sent_gain:
+            return []
+        out = self._gain_cues(value, max(at, self._gain_when))
+        if music:
+            out += self._set_master(self._level, at)
         return out
+
+    def _late_restore(self, r: int, value: int, at: float) -> list:
+        """A tilt in round r's ending, the level already remembered: nothing
+        while the next round's restore is still to come (the walk sends it
+        with this level), but if the walk has already sent it with an older
+        level, the new level now, never stamped before that restore: the
+        gain at the round's first beat plus the light delay, the master on
+        it. The last round has no restore: its ending ignores the tilt."""
+        nxt = round_start(r + 1)
+        if r + 1 >= ROUNDS or self._next_beat <= nxt or value == self._sent_gain:
+            return []
+        t_rs = self._seq.time_at(nxt)
+        return (self._gain_cues(value, max(at, t_rs + self._light_delay(),
+                                           self._gain_when))
+                + self._set_master(self._level, max(at, t_rs)))
+
+    def _set_master(self, level: float, when: float) -> list:
+        """The music's master at `level` from `when`: cc 7 on each playing
+        track only. drums and drums_half share part 0, so the one not
+        playing must not send its cc 7 there; it is scaled when it enters."""
+        return [c for c in self._seq.set_master(level, when)
+                if self._seq.is_on(c.tag)]
+
+    def _gain_cues(self, value: int, when: float) -> list:
+        """The 7-bit gain `value` on the GAIN_CC lane of the player and the
+        Dev Tower, each if seated, at `when`; noted as the last sent, with
+        its time. A seated device owed the gain has it now."""
+        self._sent_gain = value
+        self._gain_when = max(self._gain_when, when)
+        seated = [d for d in (self.player, self.devtower) if d is not None]
+        self._gain_owed.difference_update(seated)
+        return [LightCue(d, CC, GAIN_CC, value, when=when) for d in seated]
+
+    def _on_gesture(self, gesture: str, dev: str, at) -> list:
+        """The seated player's gesture: judged in the open slot its moment
+        falls in, else the shroom's idle effect. `args` is never read: the
+        moment is `at - cue_horizon`, Control having resolved the device's
+        stamp. Anyone else's gesture, or one with no usable `at`, is []."""
+        if self.player is None or dev != self.player:
+            return []
+        try:
+            at = float(at)
+        except (TypeError, ValueError, OverflowError):
+            return []
+        if not math.isfinite(at):
+            return []
+        moment = at - self.cue_horizon
+        slot = self._open_slot(moment)
+        if slot is None:
+            return [FireFunction(f"idle_{gesture}_pl", dev, at)]
+        r, k, beat_time, beat_s = slot
+        error = beat_error(moment, beat_time, beat_s)
+        hit = is_hit(error)
+        self._slots[r][k] = (hit, gesture)
+        # The error kept is beat_error's: lateness counted from the end of
+        # the 20 ms late grace, so a gesture within the grace shows 0.
+        self._errors_ms = (self._errors_ms
+                           + [round(error * beat_s * 1000.0, 1)])[-ERRORS_KEPT:]
+        out = self._verdict_fires(k, hit, gesture, at)
+        return out + self._close_if_judged(r)
+
+    def _answer_grid(self, r: int) -> tuple[float, float]:
+        """Round r's first answer beat's time and its beat length, read from
+        the grid (round r's tempo must be in place)."""
+        a = round_start(r) + ANSWER_OFF
+        first = self._seq.time_at(a)
+        return first, self._seq.time_at(a + 1) - first
+
+    def _answer_beat(self, r: int, k: int) -> float:
+        """Round r's answer beat k's time on the grid."""
+        return self._seq.time_at(round_start(r) + ANSWER_OFF + k)
+
+    def _round_in_place(self, r: int) -> bool:
+        """Round r is open and the walk has passed its first downbeat, so its
+        tempo, and so its answer beats' times, are settled."""
+        return (self._started and r == len(self._rounds) < ROUNDS
+                and self._next_beat > round_start(r))
+
+    def _open_slot(self, moment: float):
+        """(round, slot, that beat's time, beat length) for an open slot of
+        the open round that `moment` falls in, else None."""
+        r = len(self._rounds)
+        if not self._round_in_place(r):
+            return None
+        first, beat_s = self._answer_grid(r)
+        k = slot_index(moment, first, beat_s)
+        if not 0 <= k < SLOTS or self._slots[r][k] is not None:
+            return None
+        return r, k, self._answer_beat(r, k), beat_s
+
+    def _verdict_fires(self, k: int, hit: bool, gesture: str | None,
+                       at: float) -> list:
+        """What answer slot k's verdict lights, at `at`: the whole Dev Tower
+        and responder k+1 green or red, if a Dev Tower is seated; and on the
+        shroom, for a judged gesture, its own effect on a hit or a dim red
+        miss, and for a silent miss (`gesture` None) the dim red only when
+        no Dev Tower is seated, so the miss still shows somewhere."""
+        word = "hit" if hit else "miss"
+        out: list = []
+        if self.devtower is not None:
+            out += [FireFunction(f"{word}_dt", self.devtower, at),
+                    FireFunction(f"resp{k + 1}_{word}_dt", self.devtower, at)]
+        if self.player is not None:
+            if gesture is not None:
+                out.append(FireFunction(f"{gesture}_pl" if hit else "miss_pl",
+                                        self.player, at))
+            elif self.devtower is None:
+                out.append(FireFunction("miss_pl", self.player, at))
+        return out
+
+    def _close_if_judged(self, r: int) -> list:
+        """Close round r once all four slots have their verdict; the ending
+        pulses its close owes (_owed_pulses)."""
+        slots = self._slots[r]
+        if r != len(self._rounds) or not all(v is not None for v in slots):
+            return []
+        self._close_round(r, slots)
+        return self._owed_pulses(r)
+
+    def _owed_pulses(self, r: int) -> list:
+        """Round r has just closed: the pulses of its ending whose beat the
+        walk has already emitted, each stamped with its own beat as if fired
+        there. A silent last slot closes a little after the walk passes the
+        ending's downbeat (its close is a horizon after slot_close, and the
+        walk runs a look-ahead early), so this is how pulse 1 still lands on
+        its beat. A tick and a stall close the slot at the same point of the
+        walk, so they owe the same pulses."""
+        out: list = []
+        for n in range(1, PULSES + 1):
+            if pulse_beat(r, n) < self._next_beat:
+                out += self._ending_fires(r, n, self._seq.time_at(pulse_beat(r, n)))
+        return out
+
+    def _close_due(self, limit: float, through: int = ROUNDS - 1) -> list:
+        """Close, as silent misses, the open slots whose close time (a
+        horizon after slot_close, in the `at` frame) is at or before
+        `limit`, in order, rounds up to `through` only; each round closes as
+        its fourth slot does. A slot is closed here or by a gesture, never
+        both: either way it stops being None."""
+        out: list = []
+        while True:
+            r = len(self._rounds)
+            if r > through or not self._round_in_place(r):
+                return out
+            _, beat_s = self._answer_grid(r)
+            for k, verdict in enumerate(self._slots[r]):
+                if verdict is not None:
+                    continue
+                # At a horizon well above the default, a silent fourth
+                # slot's close (and so its responder latch) can be stamped
+                # after the ending's resp_clear_dt, leaving it lit.
+                due = (slot_close(self._answer_beat(r, k), beat_s)
+                       + self.cue_horizon)
+                if due > limit:
+                    return out
+                self._slots[r][k] = (False, None)
+                out += self._verdict_fires(k, False, None, due)
+            out += self._close_if_judged(r)
+
+    # -- the grid ---------------------------------------------------------
+
+    def phase_at(self, beat: float) -> tuple[str, int]:
+        if not self._started:
+            return "idle", 0
+        return phase_of(beat)
+
+    def _light_delay(self) -> float:
+        """Seconds a beat's light is held behind its beat: calibration's
+        saved mean tap delay, else none."""
+        return self.carried.get(MEAN_TAP_DELAY_S, 0.0)
+
+    def _close_round(self, r: int, verdicts: list[Verdict]) -> None:
+        """Record round r's result, its ending and the next round's tempo.
+        A round closes once, in order: a second close, a round out of
+        range or one ahead of the open round is ignored, never raised into
+        the tick loop or a verb handler."""
+        if r != len(self._rounds) or not 0 <= r < ROUNDS:
+            return
+        verdicts = list(verdicts)[:4]
+        bpm = self._bpms[r]
+        self._rounds.append({"hits": sum(1 for hit, _ in verdicts if hit),
+                             "gestures": [g for _, g in verdicts],
+                             "bpm": bpm})
+        self._endings.append(ending_for(verdicts))
+        self._bpms.append(next_bpm(bpm, verdicts))
+
+    # -- the tick ---------------------------------------------------------
+
+    def update(self, dt: float) -> bool:
+        return self._done
 
     def fires(self, at: float) -> list:
-        """This Bit's own bit-adjudicated report: the beat-grid schedule
-        (click, flashes, level pulses) plus every cycle's win/fail judgment
-        and the run's finale.
+        if not self._started:
+            return []
+        return self._walk(at)
 
-        Anchoring `self._t0` used to happen on the first `cues(at)` call;
-        `fires(at)` is now the only per-tick hook this Bit gets an absolute
-        `at` through, so the anchor moves here instead.
-
-        The beat walk below is the same `while self._next_beat ... <= at +
-        BEAT_S` loop the old `cues(at)` ran, restored here: it still emits
-        each beat's consequences exactly once, as soon as that beat's
-        gridpoint enters the horizon one beat ahead of `at`. What changed is
-        the vocabulary -- it now emits FireFunction(name, dev, at=grid_time)
-        for each beat, declared as SCRIPTED Functions above (see
-        control/cues.py's FireFunction.at and control/engine.py's
-        _dispatch_cues), rather than raw LightCue tuples. FireFunction.at is
-        exactly the seam that makes this possible: it lets a Bit stamp a
-        fire with its own beat-grid time instead of inheriting `fires(at)`'s
-        tick-`at`, which is what preserves "each beat's cues land on that
-        beat's own gridpoint" through a FireFunction-only hook.
-
-        The judgment loop below it is pure fire adjudication -- judging a
-        finished cycle's tapped phrase and reporting the win/fail
-        FireFunctions, then the finale once the run's last cycle is judged
-        -- carried verbatim from the old cues(at).
-        """
-        out = []
-        if self._t0 is None:
-            self._t0 = at + self.LEAD_IN_S
-
-        # Emit each beat's fires once, when its gridpoint enters the horizon
-        # one beat ahead of `at`. Each fire carries its own beat's grid time
-        # via FireFunction.at, so the engine's presentation `at` (already
-        # ahead of `at` by design here) never leaks into when the cue is
-        # actually meant to land.
-        total = self.BEATS_PER_CYCLE * self.CYCLES
-        while (self._next_beat < total
-               and self._grid(self._next_beat) <= at + self.BEAT_S):
-            out.extend(self._beat_fires(self._next_beat))
-            self._next_beat += 1
-
-        # Judge every unjudged cycle whose slack window has passed. A loop
-        # (not a single check) so a fires(at) call whose `at` jumps past more
-        # than one cycle's judge deadline -- a stalled tick, scheduler
-        # catch-up, or the final call -- still judges each of them.
-        while self._judged_cycles < self.CYCLES:
-            c = self._judged_cycles
-            last_beat = (c + 1) * self.BEATS_PER_CYCLE - 1
-            deadline = self._grid(last_beat) + self.TOLERANCE_S + self.JUDGE_SLACK_S
-            # Compared against `at - cue_horizon`, not `at`, for the same
-            # reason _on_tap subtracts it: `at` is PRESENTATION time, one
-            # horizon ahead of the clock, while a tap arrives in real time.
-            # On `at` alone the deadline fired a whole horizon early, so
-            # JUDGE_SLACK_S -- there to let the last answer beat's tap
-            # travel -- was really JUDGE_SLACK_S minus the horizon, which at
-            # the shipped 60 ms horizon is negative. Measured live in
-            # runs/20260908-221016: cycle 0 closed `fail (3 hits)` and its
-            # fourth tap (`err +8.1 ms`, well inside tolerance) was logged
-            # immediately after.
-            if at - self.cue_horizon < deadline:
+    def _walk(self, at: float) -> list:
+        """Emit every whole grid beat the look-ahead reaches by `at`, once
+        and in order: the silent slots due before the beat would be emitted
+        closed first, the music advanced to exactly that beat, then the
+        beat's own work (_beat). Then the slots due by `at` closed, the music
+        up to the look-ahead, and the end noted. Slot closes and beats come
+        out in the order a 44 Hz tick would give them."""
+        self._now = max(self._now, at)
+        seq = self._seq
+        out: list = []
+        while self._next_beat <= END_BEAT:
+            b = self._next_beat
+            t = seq.time_at(b)
+            if t >= at + seq.lookahead:
                 break
-            dev = self._turn_dev(c)
-            if dev is not None:
-                phrase = self._phrase_for(c)
-                success = (phrase["hits"] == set(range(self.WAIT_BEATS))
-                           and not phrase["spoiled"])
-                logger.info("cycle %d %s: %s (%d hits, spoiled=%s)",
-                            c, dev, "success" if success else "fail",
-                            len(phrase["hits"]), phrase["spoiled"])
-                if success:
-                    out.append(FireFunction("fireworks_player", dev))
-                    out.append(FireFunction("fireworks_room"))
-                    self._successes[dev] = self._successes.get(dev, 0) + 1
-                else:
-                    self._failed_devs.add(dev)
-                    out.append(FireFunction("fail_player", dev))
-                    out.append(FireFunction("fail_room"))
-            self._judged_cycles += 1
-            if self._judged_cycles == self.CYCLES:
-                if sum(self._successes.values()) >= 1:
-                    if self._finale_end is None:
-                        out.append(FireFunction("finale"))
-                        self._finale_end = at + self.FINALE_S
-                else:
-                    self._done = True
-
-        if self._finale_end is not None and at >= self._finale_end:
+            out += self._close_due(min(at, t - seq.lookahead))
+            out += seq.advance(t - seq.lookahead)   # up to beat b, exclusive
+            self._next_beat += 1
+            out += self._beat(b)
+        out += self._close_due(at)
+        out += seq.advance(at)
+        if at >= seq.time_at(DONE_BEAT):
             self._done = True
-
         return out
+
+    def _beat(self, b: int) -> list:
+        """Whole grid beat b's work, the music already advanced to it: a
+        round still open closed first, then the tempo change, the track
+        switches (drops before entries) and the beat's lights."""
+        seq = self._seq
+        out: list = []
+        phase, r = phase_of(b)
+        when = seq.time_at(b)
+        if b == 0:
+            out += seq.enable("drums", when) + seq.enable("bass", when)
+        elif b == END_BEAT:
+            out += self._close_due(math.inf)        # a backstop: closed by now
+            for name, _ in TRACKS:
+                out += seq.disable(name, when, purge=False)
+            # The last round's ending stops one measure before done, so
+            # both devices are dark by then.
+            out += self._fire_both("end_stop", when)
+        elif r > 0 and b == round_start(r):
+            # A later round's first downbeat: the round before it closes now if
+            # nothing closed it (a backstop: its fourth slot closed half a
+            # measure ago), so its tempo is known; set_bpm goes before any
+            # track enters at this beat.
+            out += self._close_due(math.inf, through=r - 1)
+            seq.set_bpm(self._bpms[min(r, len(self._bpms) - 1)], b)
+            # Back to the level for the last angle received, set between the
+            # drop and the entry so the entering track's cc 7 is scaled by it.
+            out += seq.disable("drums_half", when, purge=False)
+            out += self._set_level(self._level, when)
+            out += seq.enable("drums", when)
+            out += self._fire_both("end_stop", when)    # round r - 1's ending
+        elif b == round_start(r) + ENDING_OFF:
+            out += seq.disable("drums", when, purge=False)
+            out += self._set_level(1.0, when)       # the ending runs at full
+            out += seq.enable("drums_half", when)
+            out += self._fire_dt("resp_clear_dt", when)
+        for dev in (self.player, self.devtower):
+            if dev is None or dev not in self._gain_owed:
+                continue
+            # A device seated since the last gain went out: the gain in
+            # force (127 in an ending, else the tilt level) ahead of this
+            # beat's lights, so its beat lights never show at a stale
+            # brightness. Verdict flashes and responders have no gain lane.
+            self._gain_owed.discard(dev)
+            gain_at = when + self._light_delay()
+            self._gain_when = max(self._gain_when, gain_at)
+            out.append(LightCue(dev, CC, GAIN_CC, self._sent_gain,
+                                when=gain_at))
+        pulse = ending_pulse(b)
+        if pulse is not None:
+            out += self._ending_fires(*pulse, when)
+        kind = beat_light(b)
+        if kind is not None:
+            out += self._fire_beat(kind, when)
+        return out
+
+    def _set_level(self, level: float, when: float) -> list:
+        """The walk's level on beat `when`: the music's master on the beat,
+        the gain on both devices with the beat's lights (plus the light
+        delay). Always sent, so a tick and a stall give the same cues."""
+        return (self._set_master(level, when)
+                + self._gain_cues(round(level * 127),
+                                  when + self._light_delay()))
+
+    def _fire_beat(self, kind: str, when: float) -> list:
+        """A beat light on the Dev Tower, or on the player with none."""
+        at = when + self._light_delay()
+        if self.devtower is not None:
+            return [FireFunction(_DT_LIGHT[kind], self.devtower, at)]
+        if self.player is not None:
+            return [FireFunction(_PL_LIGHT[kind], self.player, at)]
+        return []
+
+    def _fire_dt(self, name: str, when: float) -> list:
+        """A Dev Tower Function on its beat, if a Dev Tower is seated."""
+        if self.devtower is None:
+            return []
+        return [FireFunction(name, self.devtower, when + self._light_delay())]
+
+    def _fire_both(self, base: str, when: float) -> list:
+        """`base`_dt on the Dev Tower and `base`_pl on the player, on their
+        beat, each only if that device is seated."""
+        out = self._fire_dt(f"{base}_dt", when)
+        if self.player is not None:
+            out.append(FireFunction(f"{base}_pl", self.player,
+                                    when + self._light_delay()))
+        return out
+
+    def _ending_fires(self, r: int, n: int, when: float) -> list:
+        """Pulse n of round r's ending on its beat `when`, on both devices:
+        nothing while round r is open or when its ending is None."""
+        if r >= len(self._endings) or self._endings[r] is None:
+            return []
+        return self._fire_both(f"end_{self._endings[r]}_p{n}", when)
+
+
+def _usable_angle(angle) -> bool:
+    """A real number, not a bool, not NaN or infinite. Any such number is
+    usable, however far out of range: tilt_level folds and clamps it."""
+    if isinstance(angle, bool) or not isinstance(angle, Real):
+        return False
+    return not (isinstance(angle, float) and not math.isfinite(angle))

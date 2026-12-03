@@ -190,8 +190,9 @@ def test_testbit_undeclared_flash_falls_through_to_builtin():
 
 
 def test_unmigrated_bits_load_with_zero_warnings():
-    # Both TestBit and MetronomeBit keep their non-empty scripted
-    # declarations (deferred migration, 2026-08-31 redirect); a
+    # TestBit keeps its non-empty scripted declarations (deferred
+    # migration, 2026-08-31 redirect) and MetronomeBit 2.0.0 declares every
+    # light as a non-empty script; a
     # non-empty-script declaration is rung 1 and never triggers the
     # empty-script name-fire "no script on instrument X" warning path.
     gs = GameServer({"TestBit": TestBit})

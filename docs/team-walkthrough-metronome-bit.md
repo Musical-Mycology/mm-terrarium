@@ -1,166 +1,109 @@
-# Team walkthrough: standing up a Metronome Bit round
+# Team walkthrough: a Metronome game
 
-Audience: anyone on the team who wants to run a Terrarium locally and play a
-round of the Metronome Bit end to end. Uses the **mm-tuneshroom solo web
-app**, so no physical Tuneshroom hardware is required -- and, because of its
-new standalone ("solo") mode, it's fine to launch it *before* the Terrarium
-even exists.
+Audience: anyone on the team who wants to run MetronomeBit 2.0.0 locally
+and play it end to end. Metronome is a single-player, unscored test Bit
+for Lux Aeterna's effect presets: every light it shows is a preset fired
+through a declared Function, so each one can also be fired by hand from
+the Console. The full description is the MetronomeBit entry in
+`docs/MM_TERRARIUM.md` (*`bits/`: the in-repo Bits*); the design is
+`docs/superpowers/specs/2026-12-02-metronome-lux-test-bit-design.md`.
 
-**Run everything below on your own dev machine.** You need two repos
-checked out side by side:
-- `mm-terrarium`, with a sibling `arco` checkout at the same level as the
-  main clone (a git worktree resolves to the same place), and a `.venv`. In
-  a fresh worktree, symlink the shared one:
-  `ln -s /path/to/mm-terrarium/.venv .venv`. There is no bare `python` on
-  the dev boxes -- always use `.venv/bin/python`.
-- `mm-tuneshroom`, with the Flutter SDK on `PATH` (`flutter --version` to
-  check).
-
-Three terminal tabs: one for the Terrarium server, one for `tool/sim`, plus
-the browser tab `tool/sim` opens for you.
+You need `mm-terrarium` with a sibling `arco` checkout and a `.venv`
+(always `.venv/bin/python`, never a bare `python`), and a General MIDI
+soundfont on the host to hear the music.
 
 ---
 
-## Step 1 -- Set up a Tuneshroom (the solo web app)
-
-From the `mm-tuneshroom` root:
+## Step 1: Stand it up
 
 ```
-tool/sim build
-tool/sim serve --devices 1
+./smoke-test.sh --profile profiles/dev-metronome.toml --console-port 8772
 ```
 
-`build` runs `flutter build web -t lib/sim_main.dart` (the one-time-per-code-
-change step; skip it on a repeat run if you haven't changed anything).
-`serve` starts a local static server on `127.0.0.1:8780` and opens
-`http://127.0.0.1:8780/?dev=ie1` in your browser automatically -- watch for
-the `BROWSE_URL:` line it prints.
+The profile loads MetronomeBit on the MIDITEST Room with one simulated
+Tuneshroom, `ie1`. The Bit's manifest makes that device a Tuneshroom and
+keeps it quiet (`manual_devices`), so you drive it from the Console's
+gesture panel. Console: **http://127.0.0.1:8772/**
 
-You'll see the Tuneshroom **live already**, with no Terrarium running: lit
-up in its idle aurora, and tap/double-tap/shake wired to local functions
-(`play_aurora`/`win`/`fireworks_player`). That's the point of solo mode
-(`docs/superpowers/specs/2026-09-13-standalone-solo-mode-design.md` in that
-repo) -- a Tuneshroom is supposed to be alive on its own, with or without a
-Room. It'll also try once to reach a hub at `127.0.0.1:8080`, fail (nothing's
-there yet), and settle back into solo with a "lost" status chip. That's
-expected -- ignore it for now.
+`ie1` takes the `player` role; any `ie<N>` can, but only one at a time.
 
-## Step 2 -- Base Terrarium, no Room
+## Step 2: Optionally add a Dev Tower
 
-In `mm-terrarium`:
+Once the stack is up (Arco running), a simulated Dev Tower is one more
+Testshroom carrying the `devtower` instrument under a `devtower<N>` name:
 
 ```
-./terrarium.sh
+.venv/bin/python -m harness.o2_shroom --dev devtower1 --instrument devtower --manual
 ```
 
-This wraps `harness.run_stack --no-bit --serve --devices 0
---console-port 8772`: no Bit loaded, no Testshrooms spawned, boots straight
-to `NO_ROOM`.
+It takes the `devtower` role. With no Dev Tower the game still runs: the
+shroom carries the beat pulse and every Dev Tower light is skipped. A Dev
+Tower that joins mid-game is lit from its next beat, at the brightness in
+force.
 
-Console: **http://127.0.0.1:8772/**
+## Step 3: Play
 
-## Step 3 -- Load the Terrarium Bit (MetronomeBit)
+The Bit starts as soon as it is loaded (`[start] when = "immediate"`).
+Press the Bit's **Start** action on the Console's Bit status card. Before
+Start, a gesture just plays the shroom's dim idle effect.
 
-In the Console, **Load** -> **MetronomeBit**, Room **DEMO** (the only
-`room_types` entry in `bits/metronome/bit.toml`).
+- **Count-in**: one measure of music and the dim pulse. Nothing is judged.
+- **Each round** (8 in all) is 4 measures:
+  1. **Presentation**: the whole Tower flashes white on each beat.
+  2. **Answer**: the bar gives a dim pulse on each beat. Answer each beat
+     with a tap, swing or squeeze. A gesture counts for the beat whose slot
+     it falls in, half a beat either side, so one in the last half beat of
+     the presentation counts for the first answer beat. Within 0.35 beat is
+     a hit: the Tower flashes green and that beat's responder holds green,
+     and the shroom plays the gesture's own effect. Otherwise, or with no
+     gesture, it is a miss: red on the Tower. The shroom shows a dim red
+     when you gestured and missed, and also for a beat you sat out when no
+     Dev Tower is seated.
+  3. and 4. **Ending**: half-time drums and four pulses. Four hits with
+     the same gesture earn that gesture's reward; any other hits earn a
+     generic celebration that grows with the hit count; no hits, nothing.
+- **Tempo** starts at 80 BPM. Four hits raise it 20 (to at most 140) for
+  the next round, two or more misses lower it 20 (to no less than 80).
+- **Tilt** the shroom (the gesture panel's slider) to set brightness and
+  Room volume: 0 degrees is 20 percent, 80 degrees is full, and past 90
+  degrees it folds back (180 minus the angle), so 80 to 100 degrees is
+  full and upside down is 20 percent again. It acts in the count-in,
+  presentation and answer; endings always run at full.
 
-Because you booted with no Room, this first Load brings up Arco + the DEMO
-Room from `NO_ROOM` (about 15 s) on port 8080, then loads the Bit into
-`SETUP`. MetronomeBit's `[start]` table sets `when = "admin"`, so nothing
-times out and nothing auto-starts on device count -- the round only begins
-when something with start authority says go, which is Step 4. While `SETUP`
-holds, the Room shows the lobby's aurora and breathing pad instead of
-sitting static and silent.
+**Driving a simulated player.** The Console's gesture panel sends Tap,
+Double tap and tilt only. A swing comes from the simulated device's own
+browser page (its `BROWSE_URL:`; the arrow keys swing). Nothing in this
+repo simulates a squeeze yet, so the squeeze verdicts and reward need a
+real Tuneshroom.
 
-## Step 4 -- Connect protocol: bring the Tuneshroom in and start
+After round 8's ending the music stops, both devices go to rest and the
+Bit completes one measure later. There is no score: `result()` logs each
+round's hits, gestures and tempo, and the final tempo.
 
-**Reload the Tuneshroom browser tab from Step 1.** This matters: the solo
-app only attempts its hub connection once, at boot (`SimController.start()`
-opens the link exactly once and does not auto-retry on failure -- see
-`lib/sim/sim_controller.dart`). Since Arco wasn't up yet the first time, you
-have to trigger a fresh attempt now that it is.
+The Bit status card shows the round, phase, tempo, the four verdicts,
+tilt angle and level, and the latest timing errors in ms.
 
-What happens, wire-level, after the reload (this is the current
-`docs/diagrams/player-flow.seq` sequence -- see *Diagrams* below):
+## Step 4: Fire the effects by hand
 
-1. **hello.** The link connects to Arco this time; Control registers the
-   device and pushes the Room's declared instrument config back
-   (`/ie1/room`).
-2. **Invite.** The Bit is in `SETUP` and this device has not validated, so
-   Control sends `/ie1/handshake <round_id>` and, with the lobby up, a
-   white flash x2 on the device, both repeating every 5 s. Between flashes
-   the device shows a slow white pulse (the lexicon's *Invite*).
-3. **Accept.** Double-tap the Tuneshroom in the browser (on the display, the
-   Tap tile, or the phone's accelerometer), or press **Accept**, while an
-   invite is pending. The device sends `/game/handshake` with the round id.
-4. **Validated.** Control reserves a scored slot and answers
-   `/ie1/validated <round_id> <role>`. This is **not** a role yet: the solo
-   blob stays applied and gestures stay off the wire until start. A refusal
-   is `/ie1/deny <reason> <hint>` instead (the device flashes red x2, the
-   lexicon's *Failure*), and that device still gets a jam role at start.
-5. **Ceremony.** Two green flashes on the device (the lexicon's *Success*),
-   a bell up the A-major scale on the Room's own fixture voice, and a chime
-   sent to the device. The device then pulses green until start (the
-   lexicon's *Ready*).
-6. **Start.** The Bit is still in `SETUP` (`min_scored` is 1, but nothing
-   auto-starts on count). Go to the Console and click **Run**. That calls
-   `GameServer.request_start` as the Console's always-admin source (no key
-   needed), flips `SETUP` -> `RUNNING`, and the round begins: the validated
-   device gets its scored `/ie1/role` (the served role blob replaces the
-   bundled solo blob: geometry, ambient, thresholds, functions), plays the
-   `sys:loaded` green welcome, and every other connected device gets a jam
-   role. The Room's bound fixtures flash the start feedback
-   (green x2 for an accept).
-
-   A real player instead scans the Join card's Start QR/URL or an NFC tag,
-   which needs the Bit's key (`metro-dev` for MetronomeBit). The Console's
-   Run button skips that because it's already a trusted admin source.
-
-From here the round plays like any other Bit: taps in, timed LED cues out,
-and a `/release` once the closing fade ends -- at which point the app's
-`_clearRole` reapplies the bundled solo blob rather than going dark, so it's
-immediately alive again for the next round.
-
-### Headless alternative (no Flutter/browser)
-
-If you just need a scriptable device with no UI, `mm-terrarium`'s own
-`harness/o2_shroom.py --handshake` does the same hello, invite, accept,
-validated and role sequence entirely on the CLI, logging each message it
-receives. It
-has no solo mode, though -- it's a plain o2lite client, so it must be
-launched **after** Arco is already up (i.e. after Step 3, not before Step
-2), unlike the Flutter app above:
-
-```
-.venv/bin/python -m harness.o2_shroom --handshake
-```
-
----
+Every light is in the Console's function list (`beat_dt`, `hit_dt`,
+`tap_pl`, `end_swing_p1_dt`, `end_stop_pl` and the rest). Each is a
+DEVICE-target Function, so pick the device to fire it at: names ending
+`_dt` are for the Dev Tower, `_pl` for the player's shroom. `gain_20`,
+`gain_60` and `gain_100` set the tilt brightness on either device.
 
 ## Good to know
 
-- **One Arco per process.** A running `terrarium.sh` process can only ever
-  connect to one Arco. To switch to a different Room, restart with
-  `./terrarium.sh --room NAME` rather than trying to Unload a live Room --
-  the Console refuses an Unload with connected clients.
-- **ABORT keeps the Room up.** With live clients connected, ABORT ends only
-  the Bit; the Room and Arco stay up, and the next Load reuses them.
-- **`--console-port`** can open the Room panel (per-fixture light/audio
-  state) and the Triggers panel (fire any of the Bit's declared cues by
-  hand) if you want to poke at internals mid-round.
-
-## Diagrams
-
-`docs/diagrams/player-flow.seq` (rendered into `docs/MM_TERRARIUM.md` under
-*What it is, in one picture*) shows this contract v3 handshake: invite,
-accept, validated, ceremony, start, role. What each light in it means is
-`docs/light-lexicon.md`. Regenerate after any
-further protocol change with `.venv/bin/python -m tools.render_diagrams`;
-`tests/test_diagrams.py` fails the suite if a diagram source and its
-committed output ever drift apart.
-
-The Bit lifecycle (`docs/diagrams/lifecycle.d2`) and Room state machine
-(`docs/diagrams/terrarium-state.d2`) diagrams were checked against the
-current lobby code too -- the lobby's WAITING/FULL states live inside
-`SETUP` and don't add a new top-level state to either diagram, so those two
-were already current and needed no change.
+- The music is three placeholder MIDI loops under `bits/metronome/assets/`
+  until the real tracks replace them.
+- Swapping the MIDI: loops are phased from grid beat 0, the count-in, so a
+  multi-measure loop plays its second measure on each round's
+  presentation. Use one-measure loops, or author them with that offset.
+  Tests pinned to the placeholders need updating when real tracks land:
+  `test_placeholder_midi_is_one_measure_of_what_the_brief_asks`
+  (`tests/test_metronome_declarations.py`),
+  `test_music_is_three_tracks_on_the_rooms_parts` and, if a file carries
+  its own cc 7, `test_drums_go_half_time_for_the_ending_and_back`
+  (`tests/test_metronome_grid.py`).
+- Beat lights are held back by calibration's saved mean tap delay, so run
+  CalibrationBit first in the same Terrarium process if you want light and
+  sound to meet at the speaker.

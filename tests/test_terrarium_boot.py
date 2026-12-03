@@ -1560,9 +1560,8 @@ def test_main_hands_build_every_discovered_bit_name(monkeypatch):
     """main() now wires the full registry (via lazy_class_map()) into
     build(), not just the one bit named on the command line -- the Console
     can load_bit() any discovered package, not only the boot-time default.
-    A disabled bit (MetronomeBit, pending redesign) is still discovered but
-    excluded from the lazy map, so the expected set is the enabled subset,
-    not every discovered name."""
+    A disabled bit is still discovered but excluded from the lazy map, so
+    the expected set is the enabled subset, not every discovered name."""
     from control.bit_registry import BitRegistry
 
     captured = _run_main_capturing_build(monkeypatch, ["--room", "TEST"])

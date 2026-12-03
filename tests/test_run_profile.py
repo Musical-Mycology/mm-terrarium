@@ -22,13 +22,11 @@ DEV_METRONOME = pathlib.Path(__file__).resolve().parent.parent / \
 def test_parses_the_worked_example():
     profile = parse_profile(DEV_METRONOME.read_text(), source=str(DEV_METRONOME))
     assert profile.bit == "MetronomeBit"
-    assert profile.room_type == "DEMO"
-    assert profile.devices == 2
+    assert profile.room_type == "MIDITEST"
+    assert profile.devices == 1
     assert profile.console_port is None
     assert profile.seconds is None
-    assert profile.overrides == {
-        "rhythm": {"bpm": 80},
-    }
+    assert profile.overrides == {}
 
 
 def test_a_minimal_run_table_leaves_every_field_none():
@@ -198,9 +196,10 @@ def _run_main_capturing_build(monkeypatch, argv):
 
 def test_terrarium_boot_profile_bpm_reaches_the_resolved_bit_config(
         monkeypatch, tmp_path, metronome_enabled_scan):
-    """No CLI rhythm override at all -- MetronomeBit's manifest bpm is 100,
-    the profile's [bit.overrides.rhythm] sets bpm=80, and nothing on the
-    CLI touches rhythm, so 80 must be what main() actually resolves."""
+    """No CLI rhythm override at all: the profile's [bit.overrides.rhythm]
+    sets bpm=80 (MetronomeBit stands in for any Bit; its manifest has no
+    [rhythm] of its own), and nothing on the CLI touches rhythm, so 80 must
+    be what main() actually resolves."""
     profile_path = tmp_path / "venue.toml"
     profile_path.write_text(
         '[run]\nbit = "MetronomeBit"\n\n[bit.overrides.rhythm]\nbpm = 80\n')
@@ -233,9 +232,8 @@ def test_terrarium_boot_cli_bit_beats_profile_bit(monkeypatch, tmp_path):
 
 def test_terrarium_boot_profile_room_type_wins_over_the_manifest_default(
         monkeypatch, tmp_path, metronome_enabled_scan):
-    """MetronomeBit's manifest default_room_type is DEMO already, so use
-    CaptureBit (TEST-only) with a profile asking for... actually simplest:
-    assert the profile's room_type is honored directly."""
+    """MetronomeBit's manifest default_room_type is MIDITEST; the profile
+    asks for DEMO, and the profile's room_type must be what main() uses."""
     profile_path = tmp_path / "venue.toml"
     profile_path.write_text('[run]\nbit = "MetronomeBit"\nroom_type = "DEMO"\n')
 

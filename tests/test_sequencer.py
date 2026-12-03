@@ -422,3 +422,168 @@ def test_loop_beats_is_refused_for_a_one_shot_or_a_bad_length():
     with pytest.raises(ValueError, match="positive"):
         seq.add_track("t", mf(*note(60, 0, 1)), part=0, loop=True,
                       loop_beats=0.0)
+
+
+# -- tempo changes -------------------------------------------------------
+
+def _note_on_times(bpm, change_to, at_beat, beats):
+    """`when` of every note-on from a one-beat loop (a note-on on beat 0),
+    advanced tick by tick over `beats` beats, with a tempo change to
+    `change_to` at grid beat `at_beat`."""
+    seq = Sequencer(bpm)
+    seq.add_track("pulse", midi=mf(*note(60, 0.0, 0.5), end=1.0), part=0,
+                  loop=True, loop_beats=1.0)
+    seq.start(0.0)
+    seq.set_bpm(change_to, at_beat)
+    seq.enable("pulse", 0.0)
+    end = seq.time_at(beats)
+    return [c.when for c in run(seq, 0.0, end) if isinstance(c, MusicCue)
+            and c.status & 0xF0 == 0x90 and c.when < end]
+
+
+def test_set_bpm_keeps_earlier_beats_and_bends_later_ones():
+    seq = Sequencer(80.0)
+    seq.start(100.0)
+    seq.set_bpm(100.0, from_beat=16.0)
+    assert seq.time_at(8.0) == pytest.approx(106.0)          # 0.75 s a beat
+    assert seq.time_at(16.0) == pytest.approx(112.0)
+    assert seq.time_at(20.0) == pytest.approx(112.0 + 4 * 0.6)
+    assert seq.beat_at(seq.time_at(19.5)) == pytest.approx(19.5)
+    assert seq.beat_at(105.25) == pytest.approx(7.0)
+    assert seq.bpm == 100.0
+
+
+def test_two_changes_stack_and_an_earlier_one_is_refused():
+    seq = Sequencer(80.0)
+    seq.start(0.0)
+    seq.set_bpm(100.0, 16.0)
+    seq.set_bpm(120.0, 32.0)
+    assert seq.time_at(36.0) == pytest.approx(12.0 + 9.6 + 2.0)
+    with pytest.raises(ValueError):
+        seq.set_bpm(80.0, 20.0)
+
+
+def test_start_clears_tempo_changes():
+    seq = Sequencer(80.0)
+    seq.start(0.0)
+    seq.set_bpm(140.0, 4.0)
+    seq.start(50.0)
+    assert seq.time_at(8.0) == pytest.approx(56.0)
+    assert seq.bpm == 80.0
+
+
+def test_a_loop_keeps_its_grid_across_a_tempo_change():
+    whens = _note_on_times(bpm=80.0, change_to=100.0, at_beat=4.0, beats=8)
+    assert whens == pytest.approx([0.0, 0.75, 1.5, 2.25, 3.0, 3.6, 4.2, 4.8])
+
+
+def _pulse(bpm):
+    seq = Sequencer(bpm)
+    seq.add_track("pulse", midi=mf(*note(60, 0.0, 0.5), end=1.0), part=0,
+                  loop=True, loop_beats=1.0)
+    seq.start(0.0)
+    seq.enable("pulse", 0.0)
+    return seq
+
+
+def _ons(cues):
+    return [c.when for c in cues
+            if isinstance(c, MusicCue) and c.status & 0xF0 == 0x90]
+
+
+def test_a_tempo_change_called_as_the_lookahead_reaches_it_keeps_the_grid():
+    """The consumer's call: on the tick the look-ahead first reaches the
+    beat, before advance, with earlier beats already emitted."""
+    seq = _pulse(80.0)
+    whens, t, called = [], 0.0, False
+    while t <= seq.time_at(8.0):
+        if not called and seq.beat_at(t + seq.lookahead) >= 4.0:
+            seq.set_bpm(100.0, 4.0)
+            called = True
+        whens += _ons(seq.advance(t))
+        t += TICK
+    assert called
+    assert [w for w in whens if w < seq.time_at(8.0)] == pytest.approx(
+        [0.0, 0.75, 1.5, 2.25, 3.0, 3.6, 4.2, 4.8])
+
+
+def test_a_tempo_change_behind_what_was_emitted_is_refused():
+    seq = _pulse(80.0)
+    seq.advance(3.5)                    # emitted up to beat ~5.2
+    with pytest.raises(ValueError):
+        seq.set_bpm(140.0, 4.0)
+    assert seq.bpm == 80.0
+    assert seq.time_at(8.0) == pytest.approx(6.0)
+
+
+def test_a_tempo_change_exactly_at_the_emitted_beat_is_accepted():
+    seq = _pulse(80.0)
+    seq.advance(0.0)
+    cursor = seq._tracks["pulse"].cursor
+    seq.set_bpm(100.0, cursor)
+    assert seq.bpm == 100.0
+
+
+def test_a_tempo_change_with_no_track_enabled_is_accepted():
+    seq = Sequencer(80.0)
+    seq.start(0.0)
+    seq.set_bpm(100.0, 4.0)
+    assert seq.bpm == 100.0
+
+
+def test_a_non_positive_tempo_is_refused():
+    seq = Sequencer(80.0)
+    seq.start(0.0)
+    for bad in (0.0, -90.0):
+        with pytest.raises(ValueError):
+            seq.set_bpm(bad, 4.0)
+
+
+def test_a_tempo_change_a_hair_below_the_cursor_is_accepted():
+    """A beat read back through time_at and beat_at is only as exact as the
+    9-digit snap: a from_beat within 1e-6 beat behind an enabled track's
+    cursor counts as at it; one clearly behind is still refused."""
+    seq = _pulse(80.0)
+    seq.advance(0.0)
+    cursor = seq._tracks["pulse"].cursor
+    seq.set_bpm(100.0, cursor - 1e-7)
+    assert seq.bpm == 100.0
+    seq = _pulse(80.0)
+    seq.advance(0.0)
+    with pytest.raises(ValueError):
+        seq.set_bpm(100.0, cursor - 1e-3)
+    assert seq.bpm == 80.0
+
+
+def _disabled_after(purge):
+    synth = mf((0, 0xB0, 64, 127), *note(60, 0, 8), *note(62, 0, 0.5),
+               *note(64, 4, 5), end=8)
+    seq = started(synth=dict(midi=synth, part=1, loop=True))
+    seq.enable("synth", T0)
+    run(seq, T0, seq.time_at(1))
+    at = seq.time_at(2)
+    kw = {} if purge is None else {"purge": purge}
+    return seq, at, seq.disable("synth", at, **kw)
+
+
+def test_disable_purges_by_default_and_on_purge_true():
+    for purge in (None, True):
+        seq, at, cues = _disabled_after(purge)
+        assert cues == [
+            MusicPurge(ROOM, "synth"),
+            MusicCue(ROOM, 0x80 | 1, 60, 0, at, tag="synth"),
+            MusicCue(ROOM, 0x80 | 1, 62, 0, at, tag="synth"),
+            MusicCue(ROOM, 0xB0 | 1, 64, 0, at, tag="synth"),
+        ]
+        assert not seq.is_on("synth")
+
+
+def test_disable_with_purge_false_only_releases_at_its_at():
+    seq, at, cues = _disabled_after(False)
+    assert cues == [
+        MusicCue(ROOM, 0x80 | 1, 60, 0, at, tag="synth"),
+        MusicCue(ROOM, 0x80 | 1, 62, 0, at, tag="synth"),
+        MusicCue(ROOM, 0xB0 | 1, 64, 0, at, tag="synth"),
+    ]
+    assert not seq.is_on("synth")
+    assert run(seq, at, at + 5) == []

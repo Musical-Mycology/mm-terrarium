@@ -701,8 +701,8 @@ def test_a_role_that_opts_out_of_the_breath_is_never_fed_cc11():
     """Role.breath=False (control/roles.py) says the Bit drives cc:11
     itself. Control's breath is on that same lane and is fed every tick, so
     without the opt-out it overwrites the Bit's own values within a frame or
-    two -- exactly what made MetronomeBit's every-beat pulse invisible in
-    the live run of 2026-09-08. Non-vacuous the same way the closing test
+    two -- exactly what made MetronomeBit 1.0.0's every-beat pulse
+    invisible in the live run of 2026-09-08. Non-vacuous the same way the closing test
     below is: clk.advance(1.0) guarantees a changed breath value, and the
     identical advance DOES produce one in
     test_joined_device_receives_the_breath_on_cc11."""

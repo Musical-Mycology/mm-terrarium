@@ -1345,9 +1345,7 @@ def test_snapshot_carries_tuneshroom_instrument_functions_and_builtins():
     snapshot = agent.snapshot()
     tuneshroom_names = sorted(
         f["name"] for f in snapshot["instrument_functions"]["tuneshroom"])
-    assert tuneshroom_names == [
-        "fail_player", "fireworks_player", "metro_pulse_player",
-        "metro_recovery", "play_aurora", "win"]
+    assert tuneshroom_names == ["fireworks_player", "play_aurora", "win"]
     assert snapshot["builtins"]["tuneshroom"] == ["flash", "ping", "stop"]
     # No Room loaded -- the diagnostics row's Room option has no instrument
     # to resolve, so the literal "room" key must be absent.
@@ -1374,8 +1372,7 @@ def test_instrument_functions_and_surface_instruments_for_a_loaded_room():
     dev_strip_main_names = sorted(
         f["name"] for f in instrument_functions["dev_strip_main"])
     assert dev_strip_main_names == [
-        "fail_room", "finale", "fireworks_room", "metro_click",
-        "metro_downbeat", "metro_pulse_room", "play_aurora", "win"]
+        "fail_room", "finale", "fireworks_room", "play_aurora", "win"]
 
     surface_instruments = snapshot["surface_instruments"]
     assert surface_instruments["sim-main-dev"] == "dev_strip_main"
