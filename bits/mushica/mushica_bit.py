@@ -62,8 +62,21 @@ The delay is the mean tap delay CalibrationBit last saved in Bit.carried, or
 LIGHT_DELAY_S if nothing has been calibrated since the Terrarium started.
 
 The tower's frame pixels are BAR_PIXELS (100) of bar, then the responders'
-RESPONDER_PIXELS (24) each, bottom first. The tower role declares no light of
+RESPONDER_PIXELS (24) each, bottom first, then the three player lights, one
+RGB LED each (PLAYER_LIGHT_PIXEL, 196..198). The tower role declares no light of
 its own, so the frame is dark under the PixelFlashCue paint.
+
+The player lights show who is passing the measure under way: player1's red,
+player2's yellow and player3's blue (PLAYER_LIGHT_RGB). From Start (or Test)
+all three light up full as each measure begins, the light delay behind its
+downbeat like the responders. A player who fails the level-passing standard
+in that measure has their light dimmed off over PLAYER_LIGHT_DIM_S as soon as
+it is known: a BAD gesture of theirs in it, or one of their gesture's answer
+beats in it whose GOOD window (with the grace and the slack) closes without
+their GOOD. A player whose gesture the measure does not ask for keeps their
+light. A failure known only after the next measure has relit (an answer beat
+on the "and of 4", say) leaves the new measure's light alone. The lights stop
+with the game, cleared black at its end.
 
 The bar is the players' shared progress, 0 to PROGRESS_FULL (50): a tap earning
 more than PROGRESS_MIN_POINTS on its answer beat adds 1, whichever shroom made
@@ -300,6 +313,19 @@ PROGRESS_MIN_POINTS = 0.1       # a tap must earn more than this to add 1
 RESPONDERS = BEATS_PER_MEASURE  # one per beat of the measure, bottom first
 RESPONDER_PIXELS = 24           # LEDs a responder light
 RESPONDER_FADE_S = 0.5          # a responder's fade, full to dark
+# The tower's three player lights, one RGB LED each, after the responders:
+# pixel PLAYER_LIGHT_PIXEL + seat, player1's red, player2's yellow and
+# player3's blue. Each lights up full as every measure begins (the light
+# delay behind its downbeat, like the responders) and dims off over
+# PLAYER_LIGHT_DIM_S once its player has failed that measure.
+PLAYER_LIGHT_PIXEL = BAR_PIXELS + RESPONDERS * RESPONDER_PIXELS     # 196
+PLAYER_LIGHT_RGB = ((255, 0, 0),        # player1: red
+                    (255, 200, 0),      # player2: yellow
+                    (0, 0, 255))        # player3: blue
+PLAYER_LIGHT_DIM_S = 0.3        # a failed player's light, full to dark
+PLAYER_LIGHT_REFRESH_S = 0.5    # how often a lit light's paint is renewed
+PLAYER_LIGHT_HOLD_S = 1.0       # the paint outlasts the gap to its renewal
+PLAYER_LIGHT_CLEAR_S = 0.05     # the black paint the game's end clears with
 # Each gesture is one paint primary on a responder: a tap red, a swing yellow
 # and a squeeze blue.
 GESTURE_RYB = {"tap": 0, "swing": 1, "squeeze": 2}
@@ -494,6 +520,17 @@ class MushicaBit(Bit):
         self._responders: dict[tuple[int, str], float] = {}
         # The (R, G, B) last sent for each responder still lit.
         self._responder_sent: dict[int, tuple[int, int, int]] = {}
+        # The player lights: the measure (cycle) they show, -1 before the
+        # first; the (cycle, seat)s whose player failed that measure; each
+        # failed seat's dim, seat -> when it started; each light's level
+        # last sent; and when fires() next renews the lit ones' paint.
+        self._light_cycle = -1
+        self._failed: set[tuple[int, int]] = set()
+        self._light_dims: dict[int, float] = {}
+        self._light_sent: dict[int, int] = {}
+        self._light_refresh_at = 0.0
+        # How far the walk spotting answer beats left without a GOOD has got.
+        self._miss_pos = (0, 0)
         # Each shroom's blink under way: dev -> (its start, last level
         # sent, its colour).
         self._flashes: dict[str, tuple[float, int, tuple]] = {}
@@ -596,11 +633,12 @@ class MushicaBit(Bit):
         out += self._game_end(at)
         self._announce_measures(at)
         self._announce_answers(at)
+        self._spot_misses(at)           # before _close_answers drops ratings
         self._close_answers(at)
         out += self._decide_measures(at)
         self._strike_due_beats(at)
         return (out + self._seq.advance(at) + self._responder_steps(at)
-                + self._bar_refresh(at))
+                + self._bar_refresh(at) + self._player_light_steps(at))
 
     # -- the controls -----------------------------------------------------
 
@@ -664,6 +702,7 @@ class MushicaBit(Bit):
         out += self._seq.advance(at)
         self._strike_due_beats(at)
         out += self._responder_steps(at)
+        out += self._player_light_steps(at)
         return out
 
     # -- the measures -----------------------------------------------------
@@ -874,9 +913,11 @@ class MushicaBit(Bit):
             and dev not in self._open_taps.get((target, gesture), {})]
         prints = self._prints(dev, gesture)
         counts = self._ratings.setdefault(dev, dict.fromkeys(RATINGS, 0))
+        seat = GESTURE_SEATS[gesture]
         if not candidates:
             counts[BAD] += 1
             self._measure_bad.add(max(int(beat // CYCLE_BEATS), 0))
+            self._failed.add((max(int(beat // CYCLE_BEATS), 0), seat))
             if prints:
                 measure, in_measure = measure_and_beat(grid_beat)
                 print(f"{gesture} {self._tap_source(dev)}: "
@@ -895,6 +936,7 @@ class MushicaBit(Bit):
             self._measure_good[key] = self._measure_good.get(key, 0) + 1
         else:
             self._measure_bad.add(cycle)
+            self._failed.add((cycle, seat))
         if prints:
             measure, in_measure = measure_and_beat(target)
             print(f"{gesture} {self._tap_source(dev)}: "
@@ -1066,6 +1108,7 @@ class MushicaBit(Bit):
         for track in MUSICS[self._music]:
             out += self._seq.disable(track.asset, at)
         self._tracks_in = 0
+        out += self._player_lights_clear(at)
         return out
 
     # -- the tap ----------------------------------------------------------
@@ -1160,6 +1203,87 @@ class MushicaBit(Bit):
             return []
         self._bar_refresh_at = at + BAR_REFRESH_S
         return self._bar_cues(at)
+
+    # -- the player lights ------------------------------------------------
+
+    def _spot_misses(self, at: float) -> None:
+        """Fail the player of every answer beat whose GOOD window, with a
+        late gesture's grace and the slack, has passed by the real time
+        behind presentation time `at` without that player's GOOD on it.
+        Runs ahead of _close_answers, which drops the beat's ratings."""
+        def deadline(b: float) -> float:
+            return (self._seq.time_at(b + TAP_WINDOW_BEATS)
+                    + JUDGE_DELAY_S + LATE_GRACE_S + JUDGE_SLACK_S)
+
+        for cycle, (beat, gesture) in self._due(
+                "_miss_pos", self._cycle_answers, deadline,
+                at - self.cue_horizon):
+            seat = GESTURE_SEATS[gesture]
+            owner = self._seats[seat]
+            ratings = self._open_ratings.get(
+                (cycle * CYCLE_BEATS + beat, gesture), {})
+            if owner is None or ratings.get(owner) != GOOD:
+                self._failed.add((cycle, seat))
+
+    def _player_light_cues(self, seat: int, level: int, hold: float,
+                           at: float) -> list:
+        """`seat`'s player light at `level` (0..255) on every tower."""
+        rgb = tuple(round(c * level / 255) for c in PLAYER_LIGHT_RGB[seat])
+        return [PixelFlashCue(tower, PLAYER_LIGHT_PIXEL + seat, rgb + (0,),
+                              hold, when=at)
+                for tower in sorted(self._towers)]
+
+    def _player_light_steps(self, at: float) -> list:
+        """The player lights at `at`: all three relit full as each measure
+        begins, the light delay behind its downbeat; a light whose player
+        has failed the measure shown dims off over PLAYER_LIGHT_DIM_S, the
+        last step lapsing dark at the dim's end. A lit light is sent when
+        its level moved, and renewed every PLAYER_LIGHT_REFRESH_S, which
+        also picks up a tower that joins late. Nothing once the game is over."""
+        if self._over:
+            return []
+        delay = self._light_delay()
+        cycle = self._light_cycle
+        while ((self._mode != "game" or cycle + 1 < GAME_CYCLES)
+               and self._seq.time_at((cycle + 1) * CYCLE_BEATS) + delay <= at):
+            cycle += 1
+        if cycle != self._light_cycle:
+            self._light_cycle = cycle
+            self._light_dims.clear()
+            self._light_sent.clear()
+            self._failed = {f for f in self._failed if f[0] >= cycle}
+        if cycle < 0:
+            return []
+        refresh = at >= self._light_refresh_at
+        if refresh:
+            self._light_refresh_at = at + PLAYER_LIGHT_REFRESH_S
+        out: list = []
+        for seat in range(len(PLAYER_LIGHT_RGB)):
+            if (cycle, seat) in self._failed and seat not in self._light_dims:
+                self._light_dims[seat] = at
+            start = self._light_dims.get(seat)
+            if start is None:
+                level, hold = 255, PLAYER_LIGHT_HOLD_S
+            else:
+                t = at - start
+                level = fade_value(t, PLAYER_LIGHT_DIM_S)
+                hold = PLAYER_LIGHT_DIM_S - t
+            if level == 0:
+                self._light_sent[seat] = 0
+                continue
+            if level == self._light_sent.get(seat) and not (
+                    refresh and start is None):
+                continue
+            self._light_sent[seat] = level
+            out += self._player_light_cues(seat, level, hold, at)
+        return out
+
+    def _player_lights_clear(self, at: float) -> list:
+        """Every player light black for PLAYER_LIGHT_CLEAR_S, so none waits
+        for its paint to lapse when the game ends."""
+        return [cue for seat in range(len(PLAYER_LIGHT_RGB))
+                for cue in self._player_light_cues(seat, 0,
+                                                   PLAYER_LIGHT_CLEAR_S, at)]
 
     def _blink(self, dev: str, gesture: str, at: float) -> list:
         """Start `dev`'s blink in `gesture`'s BLINK_RGB at `at`, from full."""

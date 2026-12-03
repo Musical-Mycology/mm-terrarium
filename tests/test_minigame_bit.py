@@ -160,7 +160,7 @@ def test_the_groups_are_four_quarters_of_the_100_led_bar_bottom_first():
 def test_the_responders_are_four_lights_of_24_after_the_bar():
     assert [list(responder_pixels(r)) for r in range(RESPONDERS)] == [
         list(range(100 + 24 * r, 100 + 24 * r + 24)) for r in range(4)]
-    assert TOWER_PIXELS == 100 + 96
+    assert TOWER_PIXELS == 100 + 96 + 3
 
 
 def test_130_bpm_lit_half_of_each_beat():

@@ -5,7 +5,7 @@ the bytes a Tower displays: a real GameServer, a real DeviceLinkAgent and
 real luxaeterna LightSessions, ticked at 44 Hz on a hand-advanced clock (the
 harness pattern of tests/test_metronome_bit_live_frames.py). The Tower is a
 plain devtower<N> device carrying the devtower instrument and holding the
-tower role, so its frame is its own 196 px player frame: the bar's four
+tower role, so its frame is its own 199 px player frame: the bar's four
 groups of 25 LEDs, then four RGB responder lights of 24, while a
 player's stays the 12 px frame.
 """
@@ -208,5 +208,5 @@ def test_a_responder_at_full_is_beige():
     rig.run(4 * BEAT_S)
     peaks = {tuple(frame[i:i + 3])
              for _when, frame in rig.frames
-             for i in range(BAR_PIXELS * 3, TOWER_PIXELS * 3, 3)}
+             for i in range(BAR_PIXELS * 3, (BAR_PIXELS + RESPONDERS * 24) * 3, 3)}
     assert RESPONDER_RGB in peaks

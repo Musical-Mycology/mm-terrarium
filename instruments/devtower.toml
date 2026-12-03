@@ -1,5 +1,5 @@
-description = "Dev Tower: ESP32-P4 bench board, 100-LED progress bar and 4 RGB responder lights of 24 LEDs on a 196-px frame, speaker"
-pixels = 196
+description = "Dev Tower: ESP32-P4 bench board, 100-LED progress bar and 4 RGB responder lights of 24 LEDs and 3 RGB player lights of 1 LED on a 199-px frame, speaker"
+pixels = 199
 capabilities = ["light.pixels", "audio.samples"]
 accepted_cues = ["midi", "play", "solid", "mute"]
   [ambient]

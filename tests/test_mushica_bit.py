@@ -4,7 +4,8 @@ import pytest
 
 from control.bit_registry import BitRegistry
 from bits.mushica.mushica_bit import (BAR_PIXELS, BEATS_PER_MEASURE, MUSICS,
-                                  STAGE_MUSICS, map_choices, ryb_to_rgb)
+                                  PLAYER_LIGHT_PIXEL, STAGE_MUSICS,
+                                  map_choices, ryb_to_rgb)
 from control.cues import ROOM, MusicCue, MusicPurge, PixelFlashCue, PlayCue
 from control.role_config import (validate_role_declarations,
                                  validate_ugen_manifest)
@@ -403,6 +404,7 @@ def _strikes(cues):
     assert all(c.dev == "devtower1" for c in flashes)
     out = []
     level = {}
+    flashes = [c for c in flashes if c.pixel < PLAYER_LIGHT_PIXEL]
     for c in flashes:
         r, offset = divmod(c.pixel - BAR_PIXELS, 24)
         if offset:
@@ -503,7 +505,8 @@ def test_a_responder_fades_to_dark_and_lapses_at_the_fades_end():
 def test_only_the_lit_responders_pixels_are_painted():
     bit = _connected()
     cues = _run(bit, _start(bit), 10.0 + 1.5 * BEAT_S - TICK)  # before 2.5
-    flashes = [c for c in cues if isinstance(c, PixelFlashCue)]
+    flashes = [c for c in cues if isinstance(c, PixelFlashCue)
+               and c.pixel < PLAYER_LIGHT_PIXEL]
     assert flashes and {c.pixel for c in flashes} == set(range(BAR_PIXELS, BAR_PIXELS + 24))
 
 
@@ -1408,7 +1411,7 @@ def test_live_stack_paints_the_responders_on_the_towers_frame():
             if msg["address"] != "/devtower1/leds":
                 continue
             frame = bytes(msg["args"][0])
-            assert len(frame) == (BAR_PIXELS + 4 * 24) * 3
+            assert len(frame) == (BAR_PIXELS + 4 * 24 + 3) * 3
             assert not any(frame[:BAR_PIXELS * 3])
             lit = set()
             for r in range(4):
@@ -1993,3 +1996,112 @@ def test_a_game_held_in_stage_zero_never_leaves_music0():
                      until_beat=40 * LOOP_BEATS)
     assert bit.status()["stage"] == 0
     assert {c.tag for c in _note_ons(cues)} == set(MUSIC0_PARTS)
+
+
+# -- the player lights ------------------------------------------------------
+
+RED, YELLOW_LIGHT, BLUE = (255, 0, 0), (255, 200, 0), (0, 0, 255)
+PLAYER_LIGHTS = (RED, YELLOW_LIGHT, BLUE)
+TAP_WINDOW_BEATS = 0.35
+MISS_SPOTTED_S = 0.020 + JUDGE_DELAY_S + 0.050  # grace, slide and slack
+TAP_1_1 = (0, 2, 4, 6)          # tap-1-1's beats, two measures of it
+
+
+def _light(cues, seat, dev="devtower1"):
+    """(when, colour, duration) for every paint of `seat`'s player light."""
+    return [(c.when, c.rgb[:3], c.duration) for c in cues
+            if isinstance(c, PixelFlashCue) and c.dev == dev
+            and c.pixel == PLAYER_LIGHT_PIXEL + seat]
+
+
+def _lights_run(bit, taps, until_beat, t0=10.0):
+    """Test at t0 with ie1 tapping each (dev, beat) of `taps`; every cue."""
+    cues = bit.actions()["test"][1](t0)
+    at = t0
+    pending = sorted(taps, key=lambda tap: tap[1])
+    while at < _when(until_beat, t0):
+        at += TICK
+        while pending and _judged(pending[0][1], t0) <= at:
+            dev, beat = pending.pop(0)
+            cues += bit.verb_handlers()["tap"](dev, [], _judged(beat, t0))
+        cues += bit.fires(at)
+    return cues
+
+
+def test_the_player_lights_follow_the_responders_in_the_towers_frame():
+    from control.catalog import load_catalog
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    tower = load_catalog(root / "instruments").get(
+        "published", "devtower").instrument
+    assert PLAYER_LIGHT_PIXEL == BAR_PIXELS + 4 * 24 == 196
+    assert tower.pixels == PLAYER_LIGHT_PIXEL + 3
+
+
+def test_no_player_light_before_start():
+    bit = _trio()
+    assert not _light(bit.fires(10.0), 0)
+
+
+def test_start_lights_red_yellow_and_blue_full():
+    cues = _start(_trio())
+    for seat, rgb in enumerate(PLAYER_LIGHTS):
+        assert _light(cues, seat) == [(10.0, rgb, 1.0)]
+
+
+def test_a_player_answering_every_beat_keeps_their_light_full():
+    cues = _lights_run(_trio(), [("ie1", b) for b in TAP_1_1], AFTER_ONE_PASS)
+    assert {rgb for _w, rgb, _d in _light(cues, 0)} == {RED}
+
+
+def test_a_missed_beat_dims_the_players_light_until_the_next_measure():
+    """Beat 1 of measure 1 left alone: red dims off once its GOOD window has
+    closed, and lights up full again as measure 2 begins."""
+    taps = [("ie1", b) for b in TAP_1_1 if b != 0]
+    paints = _light(_lights_run(_trio(), taps, AFTER_ONE_PASS), 0)
+    dims = [(w, rgb, d) for w, rgb, d in paints if rgb != RED]
+    spotted = _when(TAP_WINDOW_BEATS) + MISS_SPOTTED_S
+    # Spotted on the first tick past it, its first dimmer step the next.
+    assert dims and spotted < dims[0][0] <= spotted + 2 * TICK
+    levels = [rgb[0] for _w, rgb, _d in dims]
+    assert levels == sorted(levels, reverse=True)
+    ends = {round(w + d, 6) for w, _rgb, d in dims}    # one dim, one end
+    assert len(ends) == 1
+    assert dims[0][0] - TICK - 1e-6 <= min(ends) - 0.3 < dims[0][0]
+    after = [(w, rgb) for w, rgb, _d in paints if w > dims[-1][0]]
+    assert after[0] == (pytest.approx(_when(4), abs=TICK), RED)
+    assert all(rgb == RED for _w, rgb in after)
+
+
+def test_a_bad_gesture_dims_the_players_light_at_once():
+    """A tap halfway between beats 1 and 3 takes no beat: BAD."""
+    taps = [("ie1", b) for b in TAP_1_1] + [("ie1", 1.0)]
+    paints = _light(_lights_run(_trio(), taps, 3.5), 0)
+    dims = [w for w, rgb, _d in paints if rgb != RED]
+    assert _judged(1.0) < dims[0] <= _judged(1.0) + 2 * TICK
+
+
+def test_only_the_failing_players_light_dims():
+    """beats1 asks for taps only: yellow and blue stay full whatever ie1 does."""
+    cues = _lights_run(_trio(), [], AFTER_ONE_PASS)
+    assert any(rgb != RED for _w, rgb, _d in _light(cues, 0))
+    assert {rgb for _w, rgb, _d in _light(cues, 1)} == {YELLOW_LIGHT}
+    assert {rgb for _w, rgb, _d in _light(cues, 2)} == {BLUE}
+
+
+def test_a_lit_player_light_is_renewed_before_its_paint_lapses():
+    cues = _lights_run(_trio(), [("ie1", b) for b in TAP_1_1], AFTER_ONE_PASS)
+    whens = [w for w, _rgb, _d in _light(cues, 1)]
+    assert all(b - a <= 0.5 + TICK for a, b in zip(whens, whens[1:]))
+    assert whens[-1] > _when(AFTER_ONE_PASS) - 0.5 - TICK
+
+
+def test_the_game_clears_the_player_lights_at_its_end():
+    bit = _trio()
+    cues = _run_game(bit, until_beat=GAME_END_BEAT + 4)
+    end = _when(GAME_END_BEAT)
+    for seat in range(3):
+        paints = _light(cues, seat)
+        assert paints[-1][1:] == ((0, 0, 0), 0.05)
+        assert paints[-1][0] == pytest.approx(end, abs=TICK)
+        assert all(w + d <= end + 1.0 for w, _rgb, d in paints)

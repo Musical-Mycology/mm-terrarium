@@ -2616,8 +2616,8 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   sorts devices by id with `admits`: `ie<N>` takes `player`,
   `devtower<N>` (instrument `devtower`) takes `tower` (both unscored,
   uncapped JAM roles), anything else gets solo. A Tower is a plain
-  device, not a Room fixture: no Arm, no Room node, a 196 px player frame
-  (the `devtower` instrument declares `pixels = 196`; a player device's
+  device, not a Room fixture: no Arm, no Room node, a 199 px player frame
+  (the `devtower` instrument declares `pixels = 199`; a player device's
   frame is its carried instrument's pixels, never under 12,
   `control/role_config.py`'s `player_pixels`, so every other device keeps
   12). Its first 100 LEDs, the bar, are four groups of 25 one-LED

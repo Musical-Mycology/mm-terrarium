@@ -11,9 +11,9 @@ Two kinds of device take part, told apart by their dev id:
   step held until the fade's end, and a tap mid-fade restarts it from
   full. Taps move nothing on the Towers.
 - a Tower, devtower<N> (TOWER_DEV_RE, the instrument instruments/
-  devtower.toml, 196 pixels), takes the `tower` role. It is a player
+  devtower.toml, 199 pixels), takes the `tower` role. It is a player
   device, not a Room fixture: it hellos like any device and gets its own
-  196 px player frame at start or walk-up, no Arm and no Room node. Its
+  199 px player frame at start or walk-up, no Arm and no Room node. Its
   taps do nothing.
   Every Tower shows the same phase.
 
@@ -80,7 +80,8 @@ RESPONDERS = 4                  # RGB responder lights, lit in order each beat
 RESPONDER_PIXELS = 24           # LEDs a responder light
 RESPONDER_FADE_S = 0.5          # a responder's fade, full to dark
 RESPONDER_RGB = (64, 48, 32)    # half-bright beige; blue kept low so it never reads white
-TOWER_PIXELS = BAR_PIXELS + RESPONDERS * RESPONDER_PIXELS   # 196
+PLAYER_LIGHTS = 3               # one-LED player lights after the responders, left dark here
+TOWER_PIXELS = BAR_PIXELS + RESPONDERS * RESPONDER_PIXELS + PLAYER_LIGHTS   # 199
 
 BPM = 130.0
 BEAT_S = 60.0 / BPM
