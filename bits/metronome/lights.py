@@ -1,9 +1,10 @@
 """MetronomeBit's light declarations: every light is a Lux Aeterna preset
 instance driven by cc lanes, and every effect a declared Function.
 
-Two surfaces. The player's Tuneshroom (12 px, `primary` only: Role.zones is
-() so harness/device_bridge.py's zoned_capability gives it no `ring`) and
-the Dev Tower (196 px, DEVTOWER_ZONES: the 100-pixel `bar` then four
+Two surfaces. The player's Tuneshroom: its role declares no Role.zones, so
+DeviceLinkAgent builds its DeviceBridge with no capability of its own and
+the bridge falls back to luxaeterna's shroom_capability() (12 px: `ring`
+pixels 0 to 7, `stem` 8 to 11, `primary` all twelve). And the Dev Tower (196 px, DEVTOWER_ZONES: the 100-pixel `bar` then four
 24-pixel responders, the whole Tower `primary`).
 
 Lane numbers. Each trigger, hue, white, fraction, density, rate and level
@@ -110,7 +111,7 @@ PLAYER_LIGHT: dict = {"instruments": [
           {"trigger": PL_HIT_TRIG, "hue": PL_HIT_HUE}),             # hit
     _inst("flash", "primary", {"attack": 0.4, "hold": 0.2, "decay": 0.6},
           {"trigger": PL_SWELL_TRIG, "hue": PL_SWELL_HUE}),         # swell
-    _inst("sweep", "primary", {"duration": 0.4},
+    _inst("sweep", "ring", {"duration": 0.4},
           {"trigger": PL_SWEEP_TRIG, "hue": PL_SWEEP_HUE}),         # sweep
     _inst("sparkle", "primary", {"seed": PL_SPARKLE_SEED},
           {"density": PL_SPARKLE_DENSITY, "hue": PL_SPARKLE_HUE,

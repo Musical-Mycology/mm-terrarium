@@ -671,7 +671,7 @@ def test_ci_bound_uses_the_forwarded_setup_seconds_when_it_exceeds_the_manifest(
 
 def _admin_bit_registry(tmp_path):
     """A registry holding one manifest-only AdminBit: admin start, setup 20 s,
-    expected run 45 s. No shipped Bit starts on an admin hit since
+    expected run 30 s. No shipped Bit starts on an admin hit since
     MetronomeBit 2.0.0, and config_from_args reads only the manifest."""
     from control.bit_registry import BitRegistry
     pkg = tmp_path / "adminbits" / "admin"
@@ -679,7 +679,7 @@ def _admin_bit_registry(tmp_path):
     (pkg / "__init__.py").write_text("")
     (pkg / "bit.toml").write_text(
         '[bit]\nname = "AdminBit"\nentry = "m:C"\nrequires_terrarium_api = 1\n'
-        '[launch]\nsetup_seconds = 20\nexpected_run_seconds = 45\n'
+        '[launch]\nsetup_seconds = 20\nexpected_run_seconds = 30\n'
         'default_join_role = "player"\n'
         '[launch.nodes]\nplayer = "ADMIN_PLAYER_NODE"\n'
         '[start]\nwhen = "admin"\nkey = "admin-dev"\n')
@@ -692,22 +692,22 @@ def test_ci_bound_uses_an_explicit_setup_seconds_when_it_exceeds_the_manifest(
     manifest's own (here larger) setup_seconds is NOT the point here --
     AdminBit's manifest setup_seconds is 20, so an explicit
     --setup-seconds 5 is smaller than the manifest and must NOT shrink the
-    bound below what the manifest itself needs: max(20, 5) + 45 + 15 = 80."""
+    bound below what the manifest itself needs: max(20, 5) + 30 + 15 = 65."""
     from harness.run_stack import config_from_args, parse_args
     args = parse_args(["--ci", "--bit", "AdminBit", "--setup-seconds", "5"])
     assert config_from_args(
-        args, registry=_admin_bit_registry(tmp_path)).seconds == 20.0 + 45.0 + 15.0
+        args, registry=_admin_bit_registry(tmp_path)).seconds == 20.0 + 30.0 + 15.0
 
 
 def test_ci_bound_uses_the_larger_of_manifest_and_forwarded_setup_seconds(
-        metronome_enabled_registry):
-    """MetronomeBit's manifest setup_seconds (20) is smaller than the
+        tmp_path):
+    """AdminBit's manifest setup_seconds (20) is smaller than the
     forwarded --setup-seconds default (90), so the bound must use 90:
-    max(20, 90) + 45 + 15 = 150."""
+    max(20, 90) + 30 + 15 = 135 (30 is AdminBit's expected_run_seconds)."""
     from harness.run_stack import config_from_args, parse_args
-    args = parse_args(["--ci", "--bit", "MetronomeBit"])
+    args = parse_args(["--ci", "--bit", "AdminBit"])
     assert config_from_args(
-        args, registry=metronome_enabled_registry).seconds == 90.0 + 45.0 + 15.0
+        args, registry=_admin_bit_registry(tmp_path)).seconds == 90.0 + 30.0 + 15.0
 
 
 def test_ci_bound_falls_back_to_45s_when_the_manifest_has_no_expected_run_seconds():
@@ -1472,12 +1472,19 @@ def test_an_admin_bit_nobody_starts_does_not_wait_for_roles(tmp_path):
 
 
 def test_expect_scored_forces_the_role_wait_so_it_cannot_pass_vacuously(
-        metronome_enabled_registry):
+        tmp_path):
+    """An admin-start Bit nobody starts does not wait for roles, unless
+    --expect-scored asks for them."""
     from harness.run_stack import config_from_args, parse_args
+    registry = _admin_bit_registry(tmp_path)
+    unforced = config_from_args(
+        parse_args(["--ci", "--bit", "AdminBit", "--no-start-after-grant"]),
+        registry=registry)
+    assert unforced.wait_for_roles is False
     cfg = config_from_args(
-        parse_args(["--ci", "--bit", "MetronomeBit", "--no-start-after-grant",
+        parse_args(["--ci", "--bit", "AdminBit", "--no-start-after-grant",
                     "--expect-scored", "1"]),
-        registry=metronome_enabled_registry)
+        registry=registry)
     assert cfg.wait_for_roles is True and cfg.expect_scored == 1
 
 
@@ -1502,12 +1509,11 @@ def test_ci_implies_start_after_grant_for_an_admin_start_bit(tmp_path):
         args, registry=_admin_bit_registry(tmp_path)).start_after_grant is True
 
 
-def test_no_start_after_grant_opts_out_under_ci(metronome_enabled_registry):
+def test_no_start_after_grant_opts_out_under_ci(tmp_path):
     from harness.run_stack import config_from_args, parse_args
-    args = parse_args(["--ci", "--bit", "MetronomeBit",
-                       "--no-start-after-grant"])
+    args = parse_args(["--ci", "--bit", "AdminBit", "--no-start-after-grant"])
     assert config_from_args(
-        args, registry=metronome_enabled_registry).start_after_grant is False
+        args, registry=_admin_bit_registry(tmp_path)).start_after_grant is False
 
 
 def test_ci_does_not_imply_start_after_grant_for_a_non_admin_bit():

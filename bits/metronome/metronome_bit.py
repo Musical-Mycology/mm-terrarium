@@ -61,7 +61,7 @@ class MetronomeBit(Bit):
                       scored=False, uses=["tap", "swing", "squeeze", "tilt"],
                       breath=False, light_manifest=PLAYER_LIGHT)
         devtower = Role(name="devtower", role_class=RoleClass.JAM, capacity=1,
-                        scored=False, zones=DEVTOWER_ZONES,
+                        scored=False, breath=False, zones=DEVTOWER_ZONES,
                         light_manifest=DEVTOWER_LIGHT)
         return RoleTable(roles={"player": player, "devtower": devtower},
                          node_map={PLAYER_NODE: ["player"],

@@ -8,8 +8,12 @@ import pytest
 from bits.metronome.lights import (
     DEVTOWER_LIGHT,
     DEVTOWER_ZONES,
+    DT_RAINBOW_LEVEL,
+    DT_RESP_TRIG,
+    DT_VERDICT_TRIG,
     GAIN_CC,
     HUE,
+    PL_RAINBOW_LEVEL,
     PLAYER_LIGHT,
 )
 from control.bit_registry import BitRegistry
@@ -29,13 +33,11 @@ def _bit():
     return reg.bit_class(NAME)(reg.resolve_config(NAME, {}))
 
 
-def _resolve(manifest, *, zones, pixels):
-    from harness.device_bridge import zoned_capability
+def _resolve(manifest, cap):
     from luxaeterna.synth.binding import resolve
     from luxaeterna.synth.manifest import LightManifest
     from luxaeterna.synth.session import build_session
 
-    cap = zoned_capability("dev", zones, pixels)
     parsed = LightManifest.from_dict(manifest)
     assert len(parsed.instruments) == len(manifest["instruments"])
     for decl in parsed.instruments:
@@ -105,6 +107,7 @@ def test_roles_are_unscored_single_seats_and_validate():
     assert player.uses == ["tap", "swing", "squeeze", "tilt"]
     assert player.breath is False
     assert player.light_manifest == PLAYER_LIGHT
+    assert devtower.breath is False
     assert devtower.zones == DEVTOWER_ZONES
     assert devtower.light_manifest == DEVTOWER_LIGHT
     assert table.node_map == {"METRO_PLAYER_NODE": ["player"],
@@ -153,8 +156,13 @@ def test_room_manifests_are_three_flsyn_parts_with_volume():
 
 def test_both_light_manifests_resolve_in_luxaeterna():
     pytest.importorskip("luxaeterna")
-    _resolve(DEVTOWER_LIGHT, zones=DEVTOWER_ZONES, pixels=196)
-    _resolve(PLAYER_LIGHT, zones=(), pixels=12)
+    from harness.device_bridge import zoned_capability
+    from luxaeterna.synth.capability import shroom_capability
+    # The Tower's surface is its Role.zones on its 196 px frame; the
+    # player's role has no zones, so it gets DeviceBridge's default surface,
+    # shroom_capability() (ring, stem, primary), as in production.
+    _resolve(DEVTOWER_LIGHT, zoned_capability("devtower1", DEVTOWER_ZONES, 196))
+    _resolve(PLAYER_LIGHT, shroom_capability("ie1"))
 
 
 def test_devtower_zones_tile_the_tower():
@@ -182,14 +190,27 @@ def test_lanes_avoid_the_reserved_controllers():
                 assert lane["source"] not in ("cc:7", "cc:11", "cc:74")
 
 
+def _owning(manifest, cc):
+    """The one instrument in `manifest` with a lane on `cc`."""
+    found = [i for i in manifest["instruments"]
+             if any(lane["source"] == f"cc:{cc}" for lane in i["lanes"])]
+    assert len(found) == 1, (cc, found)
+    return found[0]
+
+
 def test_gain_lane_on_every_effect_but_rainbow_verdict_and_responders():
+    # Named by their own lanes: the Tower's verdict, resp1..resp4 and
+    # rainbow, and the player's rainbow.
+    ungained = {
+        id(PLAYER_LIGHT): [_owning(PLAYER_LIGHT, PL_RAINBOW_LEVEL)],
+        id(DEVTOWER_LIGHT): [_owning(DEVTOWER_LIGHT, cc) for cc in
+                             (DT_VERDICT_TRIG, *DT_RESP_TRIG, DT_RAINBOW_LEVEL)],
+    }
     for manifest in (PLAYER_LIGHT, DEVTOWER_LIGHT):
+        bare = ungained[id(manifest)]
         for i in manifest["instruments"]:
             gain = [lane for lane in i["lanes"] if lane["dest"] == "gain"]
-            ungained = (i["instrument"] == "rainbow"
-                        or (manifest is DEVTOWER_LIGHT and i["instrument"] == "flash"
-                            and i["params"].get("decay") in (0.25, 0.3)))
-            if ungained:
+            if any(i is b for b in bare):
                 assert gain == [], i
             else:
                 assert gain == [{"source": f"cc:{GAIN_CC}", "dest": "gain"}], i
@@ -221,7 +242,7 @@ def test_instrument_table():
         ("flash", "primary", (("decay", 0.3),), ("gain", "hue", "trigger")),
         ("flash", "primary", (("attack", 0.4), ("decay", 0.6), ("hold", 0.2)),
          ("gain", "hue", "trigger")),
-        ("sweep", "primary", (("duration", 0.4),), ("gain", "hue", "trigger")),
+        ("sweep", "ring", (("duration", 0.4),), ("gain", "hue", "trigger")),
         ("sparkle", "primary", (), ("density", "gain", "hue", "white")),
         ("rainbow", "primary", (("level", 0.0),), ("level",)),
     ])
@@ -294,8 +315,8 @@ def test_player_functions_drive_their_lanes():
         (_lane(p, "primary", "flash", "trigger", decay=0.15), _cc(0.2))]
     hit_hue = _lane(p, "primary", "flash", "hue", decay=0.3)
     hit = _lane(p, "primary", "flash", "trigger", decay=0.3)
-    sweep_hue = _lane(p, "primary", "sweep", "hue")
-    sweep = _lane(p, "primary", "sweep", "trigger")
+    sweep_hue = _lane(p, "ring", "sweep", "hue")
+    sweep = _lane(p, "ring", "sweep", "trigger")
     swell_hue = _lane(p, "primary", "flash", "hue", decay=0.6)
     swell = _lane(p, "primary", "flash", "trigger", decay=0.6)
     for prefix, level in (("", 127), ("idle_", _cc(0.3))):
@@ -303,3 +324,21 @@ def test_player_functions_drive_their_lanes():
         assert _steps(f"{prefix}swing_pl") == [(sweep_hue, _cc(0.17)), (sweep, level)]
         assert _steps(f"{prefix}squeeze_pl") == [(swell_hue, _cc(0.50)), (swell, level)]
     assert _steps("miss_pl") == [(hit_hue, 0), (hit, _cc(0.3))]
+
+
+def test_every_function_writes_only_its_own_surfaces_lanes():
+    """Over the whole table, so every Function added later is covered: a
+    `_dt` step's cc is a lane on the Dev Tower, a `_pl` step's a lane on the
+    player, and no Function writes the gain lane, which tilt owns."""
+    def sources(manifest):
+        return {int(lane["source"].removeprefix("cc:"))
+                for i in manifest["instruments"] for lane in i["lanes"]}
+
+    surfaces = {"_dt": sources(DEVTOWER_LIGHT), "_pl": sources(PLAYER_LIGHT)}
+    for fn in _bit().function_table.functions.values():
+        suffix = fn.name[-3:]
+        assert suffix in surfaces, fn.name
+        for step in fn.script:
+            cc = step.cue[2]
+            assert cc in surfaces[suffix], (fn.name, cc)
+            assert cc != GAIN_CC, fn.name
