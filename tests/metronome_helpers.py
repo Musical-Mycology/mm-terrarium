@@ -87,6 +87,11 @@ def count(cues, name):
     return sum(1 for n, _, _ in fired(cues) if n == name)
 
 
+def times(cues, name):
+    """The `at` of every FireFunction named `name` among `cues`, in order."""
+    return [at for n, _, at in fired(cues) if n == name]
+
+
 def run_until(bit, t):
     """Tick fires() every TICK from the last tick (or Start) up to and
     including `t`; everything returned, in order."""
@@ -119,12 +124,19 @@ def answer_time(bit, r, k):
     return time_of(bit, round_start(r) + ANSWER_OFF + k) + JUDGE_DELAY_S
 
 
-def play_round(bit, r, verbs):
-    """Tick to round r's first downbeat, then make verbs[k] dead on answer
-    beat k (None leaves beat k silent); the handlers' cues, in order."""
-    run_until(bit, time_of(bit, round_start(r)))
+def answer_on_beat(bit, verbs, r=0):
+    """Make verbs[k] dead on round r's answer beat k (None leaves beat k
+    silent), with no ticking: round r's first downbeat must have been
+    walked. The handlers' cues, in order."""
     out = []
     for k, verb in enumerate(verbs):
         if verb is not None:
             out += gesture(bit, verb, answer_time(bit, r, k))
     return out
+
+
+def play_round(bit, r, verbs):
+    """Tick to round r's first downbeat, then make verbs[k] dead on answer
+    beat k (None leaves beat k silent); the handlers' cues, in order."""
+    run_until(bit, time_of(bit, round_start(r)))
+    return answer_on_beat(bit, verbs, r)

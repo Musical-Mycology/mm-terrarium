@@ -203,6 +203,122 @@ def _functions():
         yield _fn(f"idle_{gesture}_pl", f"Player: a {gesture} nobody judges "
                   f"plays a dim {effect} on the shroom",
                   _set(hue_cc, HUE[gesture]), _set(trig_cc, QUIET))
+    yield from _ending_functions()
+
+
+# -- the round endings ---------------------------------------------------------
+#
+# Each ending is four pulses on the ending's half notes, pulse n (1..4) the
+# Functions end_<key>_p<n>_dt and end_<key>_p<n>_pl; end_stop_dt and
+# end_stop_pl put back to rest everything an ending may leave on. A pulse
+# with nothing to do still writes one step, a value its lane already holds
+# (a rainbow kept at its level, or kept at 0), since every declared
+# Function has a script.
+
+ENDINGS = ("tap", "swing", "squeeze", "g4", "g3", "g2", "g1")
+PULSES = 4
+GENERIC_HUE = 0.6           # g2's and g1's one colour
+G4_HUES = (0.0, 0.25, 0.5, 0.75)
+G3_LEVEL = 0.7
+G2_TOWER = 0.4              # g2's verdict flash on the Tower
+DIM_PULSE = 0.3             # g2's and g1's hit flash on the shroom
+SPARKLE_DENSITY = 0.8       # the tap reward's sparkle
+BARFILL_STEPS = (0.33, 0.67, 1.0, 0.0)  # the squeeze reward's bar, by pulse
+
+
+def _ending_dt(key: str, n: int) -> tuple[str, list[ScriptStep]]:
+    """The Dev Tower's pulse n of ending `key`: (what it does, its steps)."""
+    if key == "tap":
+        steps = [_set(DT_BEAT_TRIG, FULL)]
+        if n == 1:
+            steps = [_set(DT_SPARKLE_WHITE, FULL),
+                     _set(DT_SPARKLE_DENSITY, SPARKLE_DENSITY)] + steps
+        return ("white sparkle over the whole Tower and a full white flash"
+                if n == 1 else "a full white flash"), steps
+    if key == "swing":
+        k = n - 1
+        trig, hue = ((DT_SWEEP_UP_TRIG, DT_SWEEP_UP_HUE) if n % 2
+                     else (DT_SWEEP_DOWN_TRIG, DT_SWEEP_DOWN_HUE))
+        steps = [_set(hue, HUE["swing"]), _set(trig, FULL)]
+        if k > 0:
+            steps.append(_set(DT_RESP_TRIG[k - 1], 0.0))
+        steps += [_set(DT_RESP_HUE[k], HUE["swing"]),
+                  _set(DT_RESP_TRIG[k], FULL)]
+        return (f"a yellow band sweeps {'up' if n % 2 else 'down'} the bar "
+                f"and responder {n} holds yellow"
+                + (f", responder {n - 1} let go" if k > 0 else "")), steps
+    if key == "squeeze":
+        fraction = BARFILL_STEPS[n - 1]
+        steps = [_set(DT_BARFILL_HUE, HUE["squeeze"]),
+                 _set(DT_BARFILL_FRACTION, fraction)]
+        if n < PULSES:
+            return f"the bar fills cyan to {fraction:.0%}", steps
+        return ("the bar empties and the whole Tower flashes cyan",
+                steps + [_set(DT_VERDICT_HUE, HUE["squeeze"]),
+                         _set(DT_VERDICT_TRIG, FULL)])
+    if key == "g4":
+        hue = G4_HUES[n - 1]
+        steps = [_set(DT_VERDICT_HUE, hue), _set(DT_VERDICT_TRIG, FULL)]
+        if n == 1:
+            steps = [_set(DT_RAINBOW_LEVEL, FULL)] + steps
+        return (("a full rainbow and " if n == 1 else "the rainbow held and ")
+                + f"a full flash at hue {hue}"), steps
+    if key == "g3":
+        return ("a rainbow at 70%" if n == 1 else "the rainbow held at 70%",
+                [_set(DT_RAINBOW_LEVEL, G3_LEVEL)])
+    if key == "g2":
+        return ("a 40% flash of one colour",
+                [_set(DT_VERDICT_HUE, GENERIC_HUE),
+                 _set(DT_VERDICT_TRIG, G2_TOWER)])
+    # g1: the Tower stays dark.
+    return "nothing: the rainbow kept at 0", [_set(DT_RAINBOW_LEVEL, 0.0)]
+
+
+def _ending_pl(key: str, n: int) -> tuple[str, list[ScriptStep]]:
+    """The player's pulse n of ending `key`: (what it does, its steps)."""
+    if key == "tap":
+        # The white flash is the `pulse` flash: `hit` has no white lane.
+        steps = [_set(PL_PULSE_TRIG, FULL)]
+        if n == 1:
+            steps = [_set(PL_SPARKLE_WHITE, FULL),
+                     _set(PL_SPARKLE_DENSITY, SPARKLE_DENSITY)] + steps
+        return ("white sparkle and a full white flash" if n == 1
+                else "a full white flash"), steps
+    if key == "swing":
+        return "a yellow sweep round the ring", [
+            _set(PL_SWEEP_HUE, HUE["swing"]), _set(PL_SWEEP_TRIG, FULL)]
+    if key == "squeeze":
+        return "a slow cyan swell", [
+            _set(PL_SWELL_HUE, HUE["squeeze"]), _set(PL_SWELL_TRIG, FULL)]
+    if key in ("g4", "g3"):
+        level = FULL if key == "g4" else G3_LEVEL
+        return (f"a rainbow at {level:.0%}" if n == 1
+                else f"the rainbow held at {level:.0%}"), [
+            _set(PL_RAINBOW_LEVEL, level)]
+    hit = [_set(PL_HIT_HUE, GENERIC_HUE), _set(PL_HIT_TRIG, DIM_PULSE)]
+    if key == "g2" or n == 1:
+        return "a dim pulse of one colour", hit
+    # g1 after its one pulse.
+    return "nothing: the rainbow kept at 0", [_set(PL_RAINBOW_LEVEL, 0.0)]
+
+
+def _ending_functions():
+    for key in ENDINGS:
+        for n in range(1, PULSES + 1):
+            for surface, build, who in (("dt", _ending_dt, "Dev Tower"),
+                                        ("pl", _ending_pl, "Player")):
+                what, steps = build(key, n)
+                yield _fn(f"end_{key}_p{n}_{surface}",
+                          f"{who}: the {key} ending, pulse {n}: {what}",
+                          *steps)
+    yield _fn("end_stop_dt", "Dev Tower: an ending's sparkle, rainbow, bar "
+              "fill, chase and responders all back to rest",
+              _set(DT_SPARKLE_DENSITY, 0.0), _set(DT_RAINBOW_LEVEL, 0.0),
+              _set(DT_BARFILL_FRACTION, 0.0), _set(DT_CHASE_TRIG, 0.0),
+              *[_set(DT_RESP_TRIG[k], 0.0) for k in range(RESPONDERS)])
+    yield _fn("end_stop_pl", "Player: an ending's sparkle and rainbow back "
+              "to rest",
+              _set(PL_SPARKLE_DENSITY, 0.0), _set(PL_RAINBOW_LEVEL, 0.0))
 
 
 def function_table() -> FunctionTable:

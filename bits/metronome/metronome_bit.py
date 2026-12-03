@@ -39,7 +39,18 @@ the order a 44 Hz tick would, so a stall gives the same cues. A round closes
 once all four slots have a verdict, long before its next downbeat; that
 downbeat closes any slot still open anyway, so set_bpm always has a tempo.
 
-Endings and tilt come later
+Endings. A closed round's ending (rounds.ending_for: a gesture reward, a
+generic level g4 to g1, or None for no hits) plays four pulses on the
+ending's half notes, ending beats 0, 2, 4 and 6, each pulse n the
+end_<key>_p<n>_dt and _pl Functions; the next round's downbeat (for round
+8, END_BEAT, one measure before done) fires end_stop_dt and end_stop_pl to
+put both devices back to rest. A _dt fire is skipped with no Dev Tower
+seated, a _pl one with no player. Each is stamped with its own beat plus
+the light delay. A pulse whose beat the walk emitted before the round
+closed (a silent last slot closes just after the walk passes the ending's
+downbeat) fires as the round closes, stamped with its own beat.
+
+Tilt comes later
 (docs/superpowers/specs/2026-12-02-metronome-lux-test-bit-design.md).
 """
 
@@ -57,7 +68,8 @@ from control.midifile import read_midi_file
 from control.roles import Role, RoleClass, RoleTable
 from control.sequencer import Sequencer
 
-from .lights import DEVTOWER_LIGHT, DEVTOWER_ZONES, PLAYER_LIGHT, function_table
+from .lights import (DEVTOWER_LIGHT, DEVTOWER_ZONES, PLAYER_LIGHT, PULSES,
+                     function_table)
 from .rounds import (BEATS_PER_MEASURE, ROUND_MEASURES, ROUNDS, START_BPM,
                      Verdict, ending_for, next_bpm)
 
@@ -89,6 +101,7 @@ COUNTIN_BEATS = BEATS_PER_MEASURE
 ROUND_BEATS = BEATS_PER_MEASURE * ROUND_MEASURES
 ANSWER_OFF = BEATS_PER_MEASURE          # a round's answer measure, in beats
 ENDING_OFF = 2 * BEATS_PER_MEASURE      # its ending
+PULSE_BEATS = 2                         # an ending pulse on each half note
 END_BEAT = COUNTIN_BEATS + ROUNDS * ROUND_BEATS     # round 8's ending is over
 DONE_BEAT = END_BEAT + BEATS_PER_MEASURE            # update() returns True
 
@@ -112,6 +125,21 @@ def phase_of(beat: float) -> tuple[str, int]:
     if off < ENDING_OFF:
         return "answer", int(r)
     return "ending", int(r)
+
+
+def ending_pulse(beat: int) -> tuple[int, int] | None:
+    """(round, pulse n from 1) when whole grid beat `beat` is pulse n of a
+    round's ending, else None."""
+    phase, r = phase_of(beat)
+    if phase != "ending":
+        return None
+    n, off = divmod(beat - round_start(r) - ENDING_OFF, PULSE_BEATS)
+    return (r, n + 1) if off == 0 else None
+
+
+def pulse_beat(r: int, n: int) -> int:
+    """The grid beat of pulse n (from 1) of round r's ending."""
+    return round_start(r) + ENDING_OFF + PULSE_BEATS * (n - 1)
 
 
 def beat_light(beat: int) -> str | None:
@@ -284,8 +312,7 @@ class MetronomeBit(Bit):
         self._errors_ms = (self._errors_ms
                            + [round(error * beat_s * 1000.0, 1)])[-ERRORS_KEPT:]
         out = self._verdict_fires(k, hit, gesture, at)
-        self._close_if_judged(r)
-        return out
+        return out + self._close_if_judged(r)
 
     def _answer_grid(self, r: int) -> tuple[float, float]:
         """Round r's first answer beat's time and its beat length, read from
@@ -331,11 +358,28 @@ class MetronomeBit(Bit):
                                     self.player, at))
         return out
 
-    def _close_if_judged(self, r: int) -> None:
-        """Close round r once all four slots have their verdict."""
+    def _close_if_judged(self, r: int) -> list:
+        """Close round r once all four slots have their verdict; the ending
+        pulses its close owes (_owed_pulses)."""
         slots = self._slots[r]
-        if all(v is not None for v in slots):
-            self._close_round(r, slots)
+        if r != len(self._rounds) or not all(v is not None for v in slots):
+            return []
+        self._close_round(r, slots)
+        return self._owed_pulses(r)
+
+    def _owed_pulses(self, r: int) -> list:
+        """Round r has just closed: the pulses of its ending whose beat the
+        walk has already emitted, each stamped with its own beat as if fired
+        there. A silent last slot closes a little after the walk passes the
+        ending's downbeat (its close is a horizon after slot_close, and the
+        walk runs a look-ahead early), so this is how pulse 1 still lands on
+        its beat. A tick and a stall close the slot at the same point of the
+        walk, so they owe the same pulses."""
+        out: list = []
+        for n in range(1, PULSES + 1):
+            if pulse_beat(r, n) < self._next_beat:
+                out += self._ending_fires(r, n, self._seq.time_at(pulse_beat(r, n)))
+        return out
 
     def _close_due(self, limit: float, through: int = ROUNDS - 1) -> list:
         """Close, as silent misses, the open slots whose close time (a
@@ -358,7 +402,7 @@ class MetronomeBit(Bit):
                     return out
                 self._slots[r][k] = (False, None)
                 out += self._verdict_fires(k, False, None, due)
-            self._close_if_judged(r)
+            out += self._close_if_judged(r)
 
     # -- the grid ---------------------------------------------------------
 
@@ -436,6 +480,9 @@ class MetronomeBit(Bit):
             out += self._close_due(math.inf)        # a backstop: closed by now
             for name, _ in TRACKS:
                 out += seq.disable(name, when)
+            # The last round's ending stops one measure before done, so
+            # both devices are dark by then.
+            out += self._fire_both("end_stop", when)
         elif r > 0 and b == round_start(r):
             # A later round's first downbeat: the round before it closes now if
             # nothing closed it (a backstop: its fourth slot closed half a
@@ -444,9 +491,13 @@ class MetronomeBit(Bit):
             out += self._close_due(math.inf, through=r - 1)
             seq.set_bpm(self._bpms[min(r, len(self._bpms) - 1)], b)
             out += seq.disable("drums_half", when) + seq.enable("drums", when)
+            out += self._fire_both("end_stop", when)    # round r - 1's ending
         elif b == round_start(r) + ENDING_OFF:
             out += seq.disable("drums", when) + seq.enable("drums_half", when)
             out += self._fire_dt("resp_clear_dt", when)
+        pulse = ending_pulse(b)
+        if pulse is not None:
+            out += self._ending_fires(*pulse, when)
         kind = beat_light(b)
         if kind is not None:
             out += self._fire_beat(kind, when)
@@ -466,3 +517,19 @@ class MetronomeBit(Bit):
         if self.devtower is None:
             return []
         return [FireFunction(name, self.devtower, when + self._light_delay())]
+
+    def _fire_both(self, base: str, when: float) -> list:
+        """`base`_dt on the Dev Tower and `base`_pl on the player, on their
+        beat, each only if that device is seated."""
+        out = self._fire_dt(f"{base}_dt", when)
+        if self.player is not None:
+            out.append(FireFunction(f"{base}_pl", self.player,
+                                    when + self._light_delay()))
+        return out
+
+    def _ending_fires(self, r: int, n: int, when: float) -> list:
+        """Pulse n of round r's ending on its beat `when`, on both devices:
+        nothing while round r is open or when its ending is None."""
+        if r >= len(self._endings) or self._endings[r] is None:
+            return []
+        return self._fire_both(f"end_{self._endings[r]}_p{n}", when)

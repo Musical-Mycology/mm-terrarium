@@ -128,7 +128,10 @@ def test_every_beat_fires_once_under_normal_ticking():
     assert names["beat_dt"] == 4 * 8
     assert names["barpulse_dt"] == 4 + 4 * 8
     assert names["resp_clear_dt"] == 8
-    assert {d for _, d, _ in fires} == {DEVTOWER}
+    # Every round ends with end_stop on both seated devices (Task 7); every
+    # other light goes to the Dev Tower.
+    assert names["end_stop_dt"] == names["end_stop_pl"] == 8
+    assert {d for n, d, _ in fires if n != "end_stop_pl"} == {DEVTOWER}
 
 
 def test_fires_twice_with_the_same_at_adds_nothing():
