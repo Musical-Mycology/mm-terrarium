@@ -5,7 +5,11 @@ One Tuneshroom player (an ie<N> device, the `player` role) and one Dev Tower
 (a devtower<N> device, the `devtower` role), both unscored JAM roles of
 capacity 1, sorted by dev id in admits() as BeatsBit does; anything else
 falls through to its own solo role. The role is `devtower`, not `tower`,
-because the MIDITEST Room's fixture is already called `tower`.
+because the MIDITEST Room's fixture is already called `tower`. The game
+plays with no Dev Tower: every _dt fire is skipped and the shroom stands in
+for the grid lights (pulse_pl, beat_pl). A Dev Tower may join at any time,
+or replace the one seated; its next beat's fires reach it, with the light
+gain in force.
 
 Every light is a Lux Aeterna preset instance (lights.py's PLAYER_LIGHT and
 DEVTOWER_LIGHT) driven through a declared Function (lights.function_table).
@@ -217,6 +221,9 @@ class MetronomeBit(Bit):
         self._tilt: float = 0
         self._level = 1.0
         self._sent_gain: int | None = None
+        # A Dev Tower seated after a gain went out has never had it: it is
+        # owed the gain in force with its first beat (_beat).
+        self._tower_gain_owed = False
 
     # -- declarations -----------------------------------------------------
 
@@ -254,7 +261,10 @@ class MetronomeBit(Bit):
         return True
 
     def on_join(self, dev: str, role_name: str) -> None:
-        # A device rejoining into another role gives up the seat it held.
+        """Seat `dev` at any time. A device rejoining into another role
+        gives up the seat it held; a later devtower takes the seat from the
+        one before it, which simply gets no more fires. A Dev Tower seated
+        once a gain has gone out is owed it with its first beat."""
         if self.player == dev:
             self.player = None
         if self.devtower == dev:
@@ -263,6 +273,7 @@ class MetronomeBit(Bit):
             self.player = dev
         elif role_name == "devtower":
             self.devtower = dev
+            self._tower_gain_owed = self._sent_gain is not None
 
     # -- the Console ------------------------------------------------------
 
@@ -380,8 +391,11 @@ class MetronomeBit(Bit):
 
     def _gain_cues(self, value: int, when: float) -> list:
         """The 7-bit gain `value` on the GAIN_CC lane of the player and the
-        Dev Tower, each if seated, at `when`; noted as the last sent."""
+        Dev Tower, each if seated, at `when`; noted as the last sent. A Dev
+        Tower owed the gain has it now."""
         self._sent_gain = value
+        if self.devtower is not None:
+            self._tower_gain_owed = False
         return [LightCue(d, CC, GAIN_CC, value, when=when)
                 for d in (self.player, self.devtower) if d is not None]
 
@@ -598,6 +612,13 @@ class MetronomeBit(Bit):
             out += self._set_level(1.0, when)       # the ending runs at full
             out += seq.enable("drums_half", when)
             out += self._fire_dt("resp_clear_dt", when)
+        if self._tower_gain_owed and self.devtower is not None:
+            # A Dev Tower seated since the last gain went out: the gain in
+            # force (127 in an ending, else the tilt level) ahead of this
+            # beat's lights, so it never shows them at a stale brightness.
+            self._tower_gain_owed = False
+            out.append(LightCue(self.devtower, CC, GAIN_CC, self._sent_gain,
+                                when=when + self._light_delay()))
         pulse = ending_pulse(b)
         if pulse is not None:
             out += self._ending_fires(*pulse, when)
