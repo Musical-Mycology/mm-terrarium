@@ -1,4 +1,4 @@
-"""BeatsBit: a devtower and up to three tuneshrooms connect, a Console button
+"""MushicaBit: a devtower and up to three tuneshrooms connect, a Console button
 starts.
 
 Devices are told apart by their dev id, as in MinigameBit: one devtower<N>
@@ -173,8 +173,8 @@ from control.midifile import read_midi_file
 from control.roles import Role, RoleClass, RoleTable
 from control.sequencer import Sequencer
 
-BEATS_SHROOM_NODE = "BEATS_SHROOM_NODE"
-BEATS_TOWER_NODE = "BEATS_TOWER_NODE"
+MUSHICA_SHROOM_NODE = "MUSHICA_SHROOM_NODE"
+MUSHICA_TOWER_NODE = "MUSHICA_TOWER_NODE"
 
 # The devices that take part: ie1, ie2, ... and devtower1, devtower2, ...
 SHROOM_DEV_RE = re.compile(r"ie\d+")
@@ -416,7 +416,7 @@ def fade_value(t: float, fade_s: float) -> int:
     return round(min(max(1.0 - t / fade_s, 0.0), 1.0) * 255)
 
 
-class BeatsBit(Bit):
+class MushicaBit(Bit):
     version = "0.1"
     room_types = {"MIDITEST"}
 
@@ -514,8 +514,8 @@ class BeatsBit(Bit):
         tower = Role(name="tower", role_class=RoleClass.JAM,
                      capacity=TOWERS, scored=False, light_manifest={})
         return RoleTable(roles={"shroom": shroom, "tower": tower},
-                         node_map={BEATS_SHROOM_NODE: ["shroom"],
-                                   BEATS_TOWER_NODE: ["tower"]})
+                         node_map={MUSHICA_SHROOM_NODE: ["shroom"],
+                                   MUSHICA_TOWER_NODE: ["tower"]})
 
     def room_manifests(self) -> tuple[dict, dict]:
         volume = {"source": "cc:7", "dest": "cc:7"}

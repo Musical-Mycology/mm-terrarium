@@ -23,7 +23,7 @@ when = "immediate"
 
 [console]
 display_name = "Calibration"
-notes = "Connect ie<N> tuneshrooms and press Play on the Bit status card. calibration.mid repeats as wooden knocks at 75 BPM from the Room's speaker, not the tuneshrooms', until you press the same button, now Stop. It needs no tuneshroom connected. To measure the audio delay, tap along with the knocks you hear: each tap is timed against the nearest knock, and the status card shows the latest delay and the mean of them all, positive when late. Pressing Play starts a new measurement, and Stop keeps the last one on show. The mean carries to Beats, which holds its tower lights back by it, until a new measurement's first tap replaces it or the Terrarium restarts."
+notes = "Connect ie<N> tuneshrooms and press Play on the Bit status card. calibration.mid repeats as wooden knocks at 75 BPM from the Room's speaker, not the tuneshrooms', until you press the same button, now Stop. It needs no tuneshroom connected. To measure the audio delay, tap along with the knocks you hear: each tap is timed against the nearest knock, and the status card shows the latest delay and the mean of them all, positive when late. Pressing Play starts a new measurement, and Stop keeps the last one on show. The mean carries to Mushica, which holds its tower lights back by it, until a new measurement's first tap replaces it or the Terrarium restarts."
 
 [assets]
 calibration = "assets/calibration.mid"

@@ -1,16 +1,16 @@
-"""BeatsBit: a devtower and up to three tuneshrooms connect, then the Console's Test
-button loops music0's three tracks together from the MIDITEST Room (bits/beats/)."""
+"""MushicaBit: a devtower and up to three tuneshrooms connect, then the Console's Test
+button loops music0's three tracks together from the MIDITEST Room (bits/mushica/)."""
 import pytest
 
 from control.bit_registry import BitRegistry
-from bits.beats.beats_bit import (BAR_PIXELS, BEATS_PER_MEASURE, MUSICS,
+from bits.mushica.mushica_bit import (BAR_PIXELS, BEATS_PER_MEASURE, MUSICS,
                                   STAGE_MUSICS, map_choices, ryb_to_rgb)
 from control.cues import ROOM, MusicCue, MusicPurge, PixelFlashCue, PlayCue
 from control.role_config import (validate_role_declarations,
                                  validate_ugen_manifest)
 from control.terrarium_config import load_terrarium_config
 
-NAME = "BeatsBit"
+NAME = "MushicaBit"
 TICK = 1.0 / 44
 BEAT_S = 60.0 / 105.0
 LOOP_BEATS = 4                  # one call-and-response cycle: a measure
@@ -66,7 +66,7 @@ def test_manifest():
     reg = BitRegistry.discover()
     cfg = reg.resolve_config(NAME, {})
     assert cfg.launch.room_types == ("MIDITEST",)
-    assert cfg.console.display_name == "Beats"
+    assert cfg.console.display_name == "Mushica"
     for track in (t for tracks in MUSICS.values() for t in tracks):
         assert cfg.asset_path(track.asset).is_file()
     maps = map_choices(k for k, _ in cfg.assets)
@@ -348,7 +348,7 @@ def test_start_restores_every_melodic_program():
 
 def test_the_room_declares_one_part_per_program_and_one_drum_kit():
     _light, ugen = _bit().room_manifests()
-    validate_ugen_manifest(ugen, "BeatsBit")
+    validate_ugen_manifest(ugen, "MushicaBit")
     assert [i.get("program", "drums" if i.get("drums") else None)
             for i in ugen["instruments"]] == [4, "drums", 38, 39]
 
@@ -1611,7 +1611,7 @@ def test_progress_stops_at_fifty_and_paints_no_more():
     (50, {px: 255 for px in range(100)}),
 ])
 def test_the_bar_fills_from_the_bottom_two_leds_a_point(progress, lit):
-    from bits.beats.beats_bit import bar_light_value
+    from bits.mushica.mushica_bit import bar_light_value
     painted = {px: bar_light_value(px, progress) for px in range(BAR_PIXELS)}
     assert {px: v for px, v in painted.items() if v} == lit
 

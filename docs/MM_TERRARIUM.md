@@ -2506,7 +2506,7 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   volume on cc 7 and the pedal on cc 64; all timing is a `Sequencer`
   (*Audio*) and the Bit returns its cues from `fires(at)` and the verb
   handlers. Assets are four `.mid` files under `[assets]`.
-- **BeatsBit** (`bits/beats/`, display name "Beats", MIDITEST, kind `music`,
+- **MushicaBit** (`bits/mushica/`, display name "Mushica", MIDITEST, kind `music`,
   `[start] when = "immediate"`, no simulated devices by default): one
   `devtower<N>` takes `tower` and three `ie<N>` take `shroom` (`admits`, unscored
   JAM roles capped at 1 and 3), anything else gets solo. `Bit.actions()` has
@@ -2609,7 +2609,7 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   knock leaving Control to the tap being stamped, so it includes the player's
   own timing, and a delay past half the 0.8 s knock gap reads as early against
   the next knock. Every counted tap saves the mean in `Bit.carried`, where
-  BeatsBit reads it. It lasts until replaced or the Terrarium process exits,
+  MushicaBit reads it. It lasts until replaced or the Terrarium process exits,
   and Play alone does not clear it.
 - **MinigameBit** (`bits/minigame/`, TEST, `MINIGAME_PLAYER_NODE`): a
   four-phase white build on every Tower, switched from the Console. It

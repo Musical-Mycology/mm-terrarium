@@ -4,7 +4,7 @@ calibration.mid on repeat as wooden knocks at 75 BPM, until pressed again
 
 import pytest
 
-from bits.beats.beats_bit import BAR_PIXELS
+from bits.mushica.mushica_bit import BAR_PIXELS
 from control.bit import MEAN_TAP_DELAY_S
 from control.bit_registry import BitRegistry
 from control.cues import ROOM, MusicCue, MusicPurge, PixelFlashCue
@@ -265,10 +265,10 @@ def test_play_keeps_the_saved_mean_until_the_new_measurements_first_tap():
 
 def test_the_mean_carries_from_calibration_to_the_beats_light_delay():
     """A real GameServer: the mean outlasts CalibrationBit's unload and sets
-    how far BeatsBit's first responder light is held behind Start."""
+    how far MushicaBit's first responder light is held behind Start."""
     reg = BitRegistry.discover()
     gs = GameServer({name: reg.bit_class(name)
-                     for name in (NAME, "BeatsBit")}, cue_horizon=HORIZON)
+                     for name in (NAME, "MushicaBit")}, cue_horizon=HORIZON)
 
     gs.load_bit(NAME, config=reg.resolve_config(NAME, {}))
     gs.run()
@@ -278,7 +278,7 @@ def test_the_mean_carries_from_calibration_to_the_beats_light_delay():
     gs.abort()
     assert gs.bit is None
 
-    gs.load_bit("BeatsBit", config=reg.resolve_config("BeatsBit", {}))
+    gs.load_bit("MushicaBit", config=reg.resolve_config("MushicaBit", {}))
     beats = gs.bit
     beats.on_join("devtower1", "tower")
     assert beats.status()["light delay"] == "+250.0 ms"

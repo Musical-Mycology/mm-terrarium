@@ -1,6 +1,6 @@
 """CalibrationBit: measure the audio delay from tuneshrooms tapping to knocks.
 
-Devices are told apart by their dev id, as in BeatsBit: any number of ie<N>
+Devices are told apart by their dev id, as in MushicaBit: any number of ie<N>
 take the `shroom` role, and anything else falls through to its own solo role.
 The role has no light of its own.
 
@@ -19,7 +19,7 @@ delay cancel out. Play starts a new measurement; Stop keeps the last one on show
 Taps from other devices, or while stopped, do not count.
 
 Every counted tap also saves the mean in Bit.carried, where it outlasts this Bit
-for later Bits to read: BeatsBit holds its lights back by it. Play alone leaves
+for later Bits to read: MushicaBit holds its lights back by it. Play alone leaves
 the saved mean as it is, until the new measurement's first tap replaces it.
 
 The measurement is everything between the knock leaving Control and the tap
