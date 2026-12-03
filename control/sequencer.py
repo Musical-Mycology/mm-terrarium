@@ -218,9 +218,20 @@ class Sequencer:
     def set_bpm(self, bpm: float, from_beat: float) -> None:
         """From grid beat `from_beat` onward the tempo is `bpm`; every beat
         before it keeps the time it had, so nothing already scheduled or
-        played moves. `from_beat` may not precede the last change's beat."""
+        played moves. `from_beat` may not precede the last change's beat, nor
+        any enabled track's cursor (the beat it has emitted up to): a change
+        behind that would disagree with cues already queued. A change exactly
+        at the cursor is fine, so call this before `advance` on the tick the
+        look-ahead first reaches `from_beat`."""
         if self._t0 is None:
             raise RuntimeError("Sequencer.start() has not been called")
+        if bpm <= 0:
+            raise ValueError(f"bpm must be positive, got {bpm}")
+        for tr in self._tracks.values():
+            if tr.on and from_beat < tr.cursor:
+                raise ValueError(
+                    f"tempo change at beat {from_beat} is behind track "
+                    f"{tr.name}, already emitted up to beat {tr.cursor}")
         if from_beat < self._segments[-1][0]:
             raise ValueError(
                 f"tempo change at beat {from_beat} precedes the last change "

@@ -475,3 +475,65 @@ def test_start_clears_tempo_changes():
 def test_a_loop_keeps_its_grid_across_a_tempo_change():
     whens = _note_on_times(bpm=80.0, change_to=100.0, at_beat=4.0, beats=8)
     assert whens == pytest.approx([0.0, 0.75, 1.5, 2.25, 3.0, 3.6, 4.2, 4.8])
+
+
+def _pulse(bpm):
+    seq = Sequencer(bpm)
+    seq.add_track("pulse", midi=mf(*note(60, 0.0, 0.5), end=1.0), part=0,
+                  loop=True, loop_beats=1.0)
+    seq.start(0.0)
+    seq.enable("pulse", 0.0)
+    return seq
+
+
+def _ons(cues):
+    return [c.when for c in cues
+            if isinstance(c, MusicCue) and c.status & 0xF0 == 0x90]
+
+
+def test_a_tempo_change_called_as_the_lookahead_reaches_it_keeps_the_grid():
+    """The consumer's call: on the tick the look-ahead first reaches the
+    beat, before advance, with earlier beats already emitted."""
+    seq = _pulse(80.0)
+    whens, t, called = [], 0.0, False
+    while t <= seq.time_at(8.0):
+        if not called and seq.beat_at(t + seq.lookahead) >= 4.0:
+            seq.set_bpm(100.0, 4.0)
+            called = True
+        whens += _ons(seq.advance(t))
+        t += TICK
+    assert called
+    assert [w for w in whens if w < seq.time_at(8.0)] == pytest.approx(
+        [0.0, 0.75, 1.5, 2.25, 3.0, 3.6, 4.2, 4.8])
+
+
+def test_a_tempo_change_behind_what_was_emitted_is_refused():
+    seq = _pulse(80.0)
+    seq.advance(3.5)                    # emitted up to beat ~5.2
+    with pytest.raises(ValueError):
+        seq.set_bpm(140.0, 4.0)
+    assert seq.bpm == 80.0
+    assert seq.time_at(8.0) == pytest.approx(6.0)
+
+
+def test_a_tempo_change_exactly_at_the_emitted_beat_is_accepted():
+    seq = _pulse(80.0)
+    seq.advance(0.0)
+    cursor = seq._tracks["pulse"].cursor
+    seq.set_bpm(100.0, cursor)
+    assert seq.bpm == 100.0
+
+
+def test_a_tempo_change_with_no_track_enabled_is_accepted():
+    seq = Sequencer(80.0)
+    seq.start(0.0)
+    seq.set_bpm(100.0, 4.0)
+    assert seq.bpm == 100.0
+
+
+def test_a_non_positive_tempo_is_refused():
+    seq = Sequencer(80.0)
+    seq.start(0.0)
+    for bad in (0.0, -90.0):
+        with pytest.raises(ValueError):
+            seq.set_bpm(bad, 4.0)
