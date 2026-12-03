@@ -1,3 +1,5 @@
+Superseded 2026-12-02 by 2026-12-02-metronome-lux-test-bit-design.md
+
 # MetronomeBit on the o2lite stack -- design
 
 **Date:** 2026-09-08

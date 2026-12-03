@@ -29,8 +29,9 @@ developed with Roger Dannenberg.
   audio and light (a Room fixture's drone and hue driven the same way a
   device's are); the cue machinery (`Bit.fires(at)`, generators and
   device-triggered `LightCue`s reach both the calling device and the Room
-  from one shared computed time); **MetronomeBit**, the first
-  production game Bit; and the **beat heartbeat** (contract kit v4:
+  from one shared computed time); **MetronomeBit** 2.0.0, the
+  single-player Lux Aeterna test Bit (every light a preset fired through a
+  declared Function); and the **beat heartbeat** (contract kit v4:
   Control answers `/game/beat`, Testshrooms beat by default; live-checked
   2026-10-09, mm-tuneshroom and mm-devshroom adoption pending).
   **MIDI playback** on the Room speaker: a stdlib SMF reader and a
@@ -709,10 +710,10 @@ one Bit writes reaches later Bits. It lives in memory, for the process's life.
   `request_start(None, TERRARIUM_ADMIN, "timer")`, so a timer start fires
   `on_start_requested` and the accept flash like any other.
   `_wait_in_setup` never calls `gs.run()` directly.
-- `admin` requires a `key` and defaults `min_scored` to 0; MetronomeBit
-  ships `key = "metro-dev"`, `min_scored = 1`.
-- `control/run_profile.py`: a profile (`profiles/dev-metronome.toml`) has
-  `[run]` defaults and `[bit.overrides.*]`; precedence is manifest <
+- `admin` requires a `key` and defaults `min_scored` to 0. No shipped Bit
+  starts on `admin` since MetronomeBit 2.0.0 (`immediate`).
+- `control/run_profile.py`: a profile (`profiles/dev-metronome.toml`, `[run]`
+  only) has `[run]` defaults and `[bit.overrides.*]`; precedence is manifest <
   profile < CLI, re-validated by `merge_overrides`. `run_stack`'s own
   `--setup-seconds` overrides the manifest's (*`run_stack`*).
 
@@ -951,8 +952,9 @@ Acting side: **Function** (`control/functions.py`); sensing side:
   nothing is skipped and logged. An undeclared name targets SURFACE in any
   state, so the Console can fire `flash`/`stop`/`ping`. A fire reaching
   nothing still emits `FunctionFired` (`steps=0`) and returns `None`.
-- `control/instrument.py` deliberately copies MetronomeBit's constants and
-  `_fireworks_script()` for TUNESHROOM (Bits were not migrated), so edit both.
+- `control/instrument.py`'s `_fireworks_script()` (TUNESHROOM's
+  `fireworks_player`, solo's shake binding) was copied from MetronomeBit
+  1.0.0; the other 1.0.0 copies went with 2.0.0, so it now stands alone.
 
 #### Cues (SolidCue, SURFACE, mute)
 
@@ -1221,13 +1223,13 @@ pending) and treated as the design. In `console/agent.py`:
   (`rooms/VENUE.toml` and `tests/test_venue_room.py`'s `N` change together).
   Bits address `@fixture:bars`/`@fixture:fiber` and targets
   `bars[.left|center|right]`, `fiber[.b1|b2|b3]` or `primary` (both); TestBit
-  and MetronomeBit list it.
+  lists it.
 - **MIDITEST** (`rooms/MIDITEST.toml`): one 14 px `tower` fixture on the
   `tower_sound` instrument (the Tower's model and zones plus `audio.flsyn`,
   so it has a speaker), for MIDI playback. Its zones `bottom`/`middle`/`top`
   split the Tower's `progress` zone into three zones (3/2/3 pixels); the
   first Room that refines a model zone (*Room fixtures and the Tower*).
-  Deux Ara Drop's only Room.
+  Deux Ara Drop's, BeatsBit's and MetronomeBit's only Room.
 - `[psus.<name>] amps` with `[[artnet]] psu`: outputs on one PSU sum `max_amps`
   to at most 80 % of it, across every Room (one box, one supply). An output
   with no `psu` is unchecked.
@@ -1301,10 +1303,10 @@ pending) and treated as the design. In `console/agent.py`:
   (`lane.dev = "room"` parses, then fails) and STREAM are refused
   (`control/functions.py`), because an instrument is a type that cannot know a
   Room. The dev strips and `venue_array` carry `play_aurora`, `win`,
-  `fireworks_room`, `fail_room`, `finale`, `metro_downbeat`, `metro_click`,
-  `metro_pulse_room`; `TUNESHROOM`'s `play_aurora`, `win`, `fireworks_player`,
-  `fail_player`, `metro_pulse_player`, `metro_recovery` sit on its Python
-  literal. None ships a generator. `[solo]` (on `tuneshroom`) is no-hub
+  `fireworks_room`, `fail_room`, `finale`; `TUNESHROOM`'s `play_aurora`,
+  `win`, `fireworks_player` sit on its Python literal (MetronomeBit 1.0.0's
+  `metro_*` and `fail_player` went with 2.0.0). None ships a generator.
+  `[solo]` (on `tuneshroom`) is no-hub
   behaviour (ambient plus tap/double-tap/shake bindings;
   `tools/export_solo.py`).
 - **Catalog** (`control/catalog.py`, kinds `instrument`, `room`): `*.toml`
@@ -1462,8 +1464,13 @@ recipe's first step.
   events on a beat timeline, malformed files raise `ValueError`).
   `control/sequencer.py`'s `Sequencer` plays `MidiFile`s on one beat grid as
   timed `MusicCue`s: a Bit calls `advance(at)` from its tick and a look-ahead
-  stamps each note with its own `when`, so the 44 Hz tick adds no jitter. The
-  file's own tempo is ignored, its CC 7 is scaled by a master volume, and
+  stamps each note with its own `when`, so the 44 Hz tick adds no jitter.
+  **Tempo**: `set_bpm(bpm, from_beat)` changes it from a grid beat on and
+  every earlier beat keeps its time; it may not precede the last change or
+  any enabled track's cursor, so a Bit calls it before `advance` on the tick
+  the look-ahead first reaches that beat (MetronomeBit, each round's first
+  downbeat). The file's own tempo is ignored, its CC 7 is scaled by a
+  master volume, and
   every track runs on the grid whether heard or not, so `enable`/`disable`
   take effect at once rather than on the next bar. `disable` purges the
   track's queued cues, then at the switch-off releases **every key the track
@@ -1476,6 +1483,15 @@ recipe's first step.
   whose last note-off runs past its final bar line. `enable` re-strikes
   only a held note with at least a beat left (a kick would land off the
   grid).
+- **`control/beat_judge.py`**: pure window arithmetic for any Bit that
+  judges gestures against a beat grid, errors signed in beats (late
+  positive). `beat_error` measures from the beat plus `JUDGE_DELAY_S`
+  (50 ms) and forgives `LATE_GRACE_S` (20 ms) of lateness, never
+  earliness; `is_hit` is within `HIT_WINDOW_BEATS` (0.35), edges included;
+  `slot_index` puts a moment in the slot half a beat either side of a
+  delayed beat; `slot_close` is when a silent slot may be called a miss
+  (half a beat plus `JUDGE_SLACK_S`, 50 ms, after the delayed beat).
+  MetronomeBit uses it; BeatsBit still carries its own copy of the numbers.
 - `harness/arco_synth.py`'s `ArcoSynthPool`: one `Flsyn`, up to 16 voices (a
   MIDI channel each), pyarco imported in `start()`, `poll()` pumping
   `sched.poll()` from the tick (`harness/` is a holding position). No
@@ -2462,24 +2478,57 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
   completing; a capture silent 10 s
   expires, unload truncates the rest; `status()` makes the Console a live
   capture dashboard.
-- **MetronomeBit** (`bits/metronome/`, DEMO/VENUE, [design](https://github.com/Musical-Mycology/mm-terrarium/blob/main/docs/superpowers/specs/2026-08-20-metronome-bit-design.md),
-  [on o2lite](https://github.com/Musical-Mycology/mm-terrarium/blob/main/docs/superpowers/specs/2026-09-08-metronome-bit-on-o2lite-design.md)):
-  8-beat call and response x4 over up to 2 `UNIQUE` players in turn; a
-  phrase needs every answer beat tapped within 50 ms and none off-grid (success:
-  fireworks; fail: red and bass; any success: a 10 s finale). `[rhythm]`
-  sets BPM (100; `profiles/dev-metronome.toml` 80), window, offset, and
-  `beats_per_cycle` (8), split evenly into call then answer beats
-  (`CALL_BEATS = beats_per_cycle // 2`); grading, clicks and the judgment
-  deadline all follow it (hard-coded 8 until 2026-09-28). Each
-  consequence is a Function fired at its beat's `at`, audio Room-side only;
-  the grid starts at the first `fires(at)` plus `LEAD_IN_S`, clearing the
-  1.5 s role-opening signature.
-  - **Taps grade at `at - cue_horizon - INPUT_OFFSET_S`**: the horizon
-    cancels for the Bit's cues, not for input (else a perfect tap is
-    +60 ms); so does the judgment deadline. `status()` shows the last 8.
-  - `player` sets `breath=False` (the breath overwrote the cc:11 pulse);
-    `metro_recovery` fires only for a failed dev, before the pulse.
-    `BeatTapper` locks on shown pulses; a device that misses beat 0 is dephased.
+- **MetronomeBit** 2.0.0 (`bits/metronome/`, display name "Metronome",
+  MIDITEST, kind `tool`, [design](https://github.com/Musical-Mycology/mm-terrarium/blob/main/docs/superpowers/specs/2026-12-02-metronome-lux-test-bit-design.md);
+  walkthrough `docs/team-walkthrough-metronome-bit.md`): a single-player,
+  unscored test Bit for Lux Aeterna's effect presets, where every light is
+  a preset instance fired through a declared DEVICE-target Function, so the
+  Console can fire each one by name at a chosen device. 1.0.0 (a scored
+  multi-player call and response on DEMO/VENUE) is gone; its two specs are
+  marked superseded.
+  - **Who plays**: `player` takes one `ie<N>` Tuneshroom (uses tap, swing,
+    squeeze, tilt) and `devtower` one `devtower<N>` Dev Tower (zones `bar`,
+    `resp1`..`resp4`); both unscored JAM roles of capacity 1, sorted in
+    `admits()`, `breath=False`; anything else gets solo. The role is not
+    `tower` because MIDITEST's fixture is. `[start] when = "immediate"`
+    plus a Console **Start** action; `manual_devices = true`.
+  - **The grid**: Start puts beat 0 half a second ahead. A one-measure
+    count-in (music and the dim pulse, nothing judged), then 8 rounds of 4
+    measures: presentation (the whole Tower flashes white on each beat),
+    answer (the bar's dim pulse; the player answers each beat), and two
+    ending measures with half-time drums. Then the music stops, both
+    devices go to rest, and `update()` returns True one measure later.
+  - **Tempo** (`bits/metronome/rounds.py`): 80 BPM to start; four hits
+    +20 (cap 140), two or more misses -20 (floor 80), three unchanged. A
+    change takes effect on the next round's first downbeat
+    (`Sequencer.set_bpm`).
+  - **Judging** (`control/beat_judge.py`): a tap, swing or squeeze at
+    `at - cue_horizon` falls in answer beat k's slot, half a beat either
+    side of it, so an answer in the last half beat of the presentation
+    measure counts for the first answer beat. The first gesture in a slot is
+    its verdict: a hit within 0.35 beat (lateness forgiven 20 ms, the beat
+    judged 50 ms behind the grid), else a miss; a slot nobody answers is a
+    miss as it closes. A verdict flashes the whole Tower green or red and
+    holds responder k in that colour until the ending starts; on the shroom
+    a hit plays the gesture's own effect and a judged miss a dim red. A
+    gesture outside an open slot plays the shroom's dim `idle_<gesture>_pl`.
+  - **Endings**: four hits with one gesture earn that gesture's reward
+    (`end_tap_*`, `end_swing_*`, `end_squeeze_*`); otherwise a generic
+    celebration by hit count (`g4` to `g1`); no hits, none. Four pulses on
+    the ending's half notes, each an `end_<key>_p<n>_dt` and `_pl` pair;
+    `end_stop_*` puts both devices back to rest.
+  - **Tilt**: the player's angle maps to a level, 0 degrees 20 percent to
+    80 degrees and past full (`tilt_level`). In the count-in, presentation
+    and answer it sets both devices' shared `gain` lane (cc 20, a
+    `LightCue` the Bit sends itself) and the music's master; the endings
+    always run at full, and the level comes back at the next round.
+  - **No Dev Tower**: the shroom carries the pulse (`pulse_pl`, `beat_pl`)
+    and every `_dt` fire is skipped. A Dev Tower joining mid-game is lit
+    from its next beat, at the brightness in force.
+  - No scoring: `result()` is each round's hits, gestures and tempo plus
+    `final_bpm`, for the log. Beat lights are held back by calibration's
+    saved mean tap delay (`Bit.carried`). The three MIDI tracks under
+    `bits/metronome/assets/` are placeholders Chris will replace.
 - **Rev1Bit** (`bits/rev1/`, TEST/DEMO): the Rev 1 board bench check,
   never completing. `REV1_PLAYER_NODE` gates on the five Rev 1 capabilities
   (spelled here: venue code never imports `contract_kit/`;
@@ -2732,7 +2781,7 @@ appended, never inserted.
   `/leds` are UDP (`udp-ok`), so every device's frames share Arco's one UDP
   socket, and macOS's 786 KB UDP buffer turns overload into seconds of
   lateness rather than drops. Sweep on Mycological (M1 Pro, 2026-10-09,
-  MetronomeBit, 45 s `--ci`, LED frame lateness p50 / p95):
+  MetronomeBit 1.0.0, 45 s `--ci`, LED frame lateness p50 / p95):
 
   | polling_rate | devices | p50 | p95 | growth over the run |
   |---|---|---|---|---|

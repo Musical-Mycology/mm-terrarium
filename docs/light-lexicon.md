@@ -54,8 +54,11 @@ The line is the *pattern*, not the colour:
   Bit's own animation; single flashes of any colour; multicolour flourishes.
 
 What the in-repo Bits do today, checked against that line (all allowed):
-MetronomeBit shifts a player's hue to red on a miss and back to green on
-recovery (`fail_player`, `metro_recovery`: a hue lane, not a flash);
+MetronomeBit flashes the whole Dev Tower white on each presentation beat,
+in time with the music, and green or red once for each answer beat's
+verdict, holding that beat's responder in the colour until the round's
+ending (beat flashes and game hues, not a stand-alone two- or three-flash
+signal);
 MinigameBit fills the Tower's progress bar one green light at a time; Rev1Bit's hold and swing are
 single `SolidCue` flashes (white, red, blue); the built-in `flash`
 diagnostic is one steady 5 s white (section 4, Identify).
