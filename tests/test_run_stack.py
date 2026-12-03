@@ -618,11 +618,11 @@ def test_config_from_args_forwards_node():
 
 def test_config_from_args_devices_defaults_from_metronome_bit_manifest(
         metronome_enabled_registry):
-    """bits/metronome/bit.toml's launch.default_devices is 2."""
+    """bits/metronome/bit.toml's launch.default_devices is 0."""
     from harness.run_stack import config_from_args, parse_args
     args = parse_args(["--bit", "MetronomeBit"])
     assert config_from_args(
-        args, registry=metronome_enabled_registry).devices == 2
+        args, registry=metronome_enabled_registry).devices == 0
 
 
 def test_config_from_args_devices_defaults_from_test_bit_manifest():
@@ -641,11 +641,11 @@ def test_config_from_args_forwards_explicit_devices_over_the_manifest(
 
 def test_config_from_args_room_type_defaults_from_metronome_bit_manifest(
         metronome_enabled_registry):
-    """bits/metronome/bit.toml's launch.default_room_type is DEMO."""
+    """bits/metronome/bit.toml's launch.default_room_type is MIDITEST."""
     from harness.run_stack import config_from_args, parse_args
     args = parse_args(["--bit", "MetronomeBit"])
     assert config_from_args(
-        args, registry=metronome_enabled_registry).room_type == "DEMO"
+        args, registry=metronome_enabled_registry).room_type == "MIDITEST"
 
 
 def test_config_from_args_forwards_explicit_room_type_over_the_manifest(
@@ -669,17 +669,34 @@ def test_ci_bound_uses_the_forwarded_setup_seconds_when_it_exceeds_the_manifest(
     assert config_from_args(args).seconds == 90.0 + 45.0 + 15.0
 
 
+def _admin_bit_registry(tmp_path):
+    """A registry holding one manifest-only AdminBit: admin start, setup 20 s,
+    expected run 45 s. No shipped Bit starts on an admin hit since
+    MetronomeBit 2.0.0, and config_from_args reads only the manifest."""
+    from control.bit_registry import BitRegistry
+    pkg = tmp_path / "adminbits" / "admin"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (pkg / "bit.toml").write_text(
+        '[bit]\nname = "AdminBit"\nentry = "m:C"\nrequires_terrarium_api = 1\n'
+        '[launch]\nsetup_seconds = 20\nexpected_run_seconds = 45\n'
+        'default_join_role = "player"\n'
+        '[launch.nodes]\nplayer = "ADMIN_PLAYER_NODE"\n'
+        '[start]\nwhen = "admin"\nkey = "admin-dev"\n')
+    return BitRegistry.scan((tmp_path / "adminbits",))
+
+
 def test_ci_bound_uses_an_explicit_setup_seconds_when_it_exceeds_the_manifest(
-        metronome_enabled_registry):
+        tmp_path):
     """An explicit --setup-seconds still wins the max() over the
     manifest's own (here larger) setup_seconds is NOT the point here --
-    MetronomeBit's manifest setup_seconds is 20, so an explicit
+    AdminBit's manifest setup_seconds is 20, so an explicit
     --setup-seconds 5 is smaller than the manifest and must NOT shrink the
     bound below what the manifest itself needs: max(20, 5) + 45 + 15 = 80."""
     from harness.run_stack import config_from_args, parse_args
-    args = parse_args(["--ci", "--bit", "MetronomeBit", "--setup-seconds", "5"])
+    args = parse_args(["--ci", "--bit", "AdminBit", "--setup-seconds", "5"])
     assert config_from_args(
-        args, registry=metronome_enabled_registry).seconds == 20.0 + 45.0 + 15.0
+        args, registry=_admin_bit_registry(tmp_path)).seconds == 20.0 + 45.0 + 15.0
 
 
 def test_ci_bound_uses_the_larger_of_manifest_and_forwarded_setup_seconds(
@@ -1444,16 +1461,13 @@ def test_a_handshake_device_that_is_never_validated_fails_before_the_start(
     assert "neither validated nor denied" in result.detail
 
 
-def test_an_admin_bit_nobody_starts_does_not_wait_for_roles(
-        metronome_enabled_registry):
+def test_an_admin_bit_nobody_starts_does_not_wait_for_roles(tmp_path):
     from harness.run_stack import config_from_args, parse_args
-    cfg = config_from_args(
-        parse_args(["--bit", "MetronomeBit"]),
-        registry=metronome_enabled_registry)
+    registry = _admin_bit_registry(tmp_path)
+    cfg = config_from_args(parse_args(["--bit", "AdminBit"]), registry=registry)
     assert cfg.wait_for_roles is False
     cfg = config_from_args(
-        parse_args(["--ci", "--bit", "MetronomeBit"]),
-        registry=metronome_enabled_registry)
+        parse_args(["--ci", "--bit", "AdminBit"]), registry=registry)
     assert cfg.wait_for_roles is True
 
 
@@ -1478,15 +1492,14 @@ def test_expect_scored_fails_when_no_role_ever_arrives_even_if_waiting_is_off(
     assert result.stage == "device-join"
 
 
-def test_ci_implies_start_after_grant_for_an_admin_start_bit(
-        metronome_enabled_registry):
-    """MetronomeBit starts on an admin hit and never leaves SETUP on its
-    own, so `smoke-test.sh --ci` on it would otherwise sit out its window
-    and exit green without ever running a round."""
+def test_ci_implies_start_after_grant_for_an_admin_start_bit(tmp_path):
+    """An admin-start Bit never leaves SETUP on its own, so
+    `smoke-test.sh --ci` on it would otherwise sit out its window and exit
+    green without ever running a round."""
     from harness.run_stack import config_from_args, parse_args
-    args = parse_args(["--ci", "--bit", "MetronomeBit"])
+    args = parse_args(["--ci", "--bit", "AdminBit"])
     assert config_from_args(
-        args, registry=metronome_enabled_registry).start_after_grant is True
+        args, registry=_admin_bit_registry(tmp_path)).start_after_grant is True
 
 
 def test_no_start_after_grant_opts_out_under_ci(metronome_enabled_registry):
@@ -1574,15 +1587,9 @@ def test_detach_flag_disables_the_parent_watch():
 
 
 def _declaring_registry(enabled_bits_root):
-    """A registry whose MetronomeBit declares the demo launch keys."""
+    """A registry whose MetronomeBit declares the demo launch keys: its
+    2.0.0 manifest ships device_instrument and manual_devices itself."""
     from control.bit_registry import BitRegistry
-    manifest = enabled_bits_root / "metronome" / "bit.toml"
-    text = manifest.read_text()
-    assert "[launch]\n" in text
-    manifest.write_text(text.replace(
-        "[launch]\n",
-        '[launch]\ndevice_instrument = "tuneshroom"\n'
-        "manual_devices = true\n", 1))
     return BitRegistry.scan((enabled_bits_root,))
 
 
