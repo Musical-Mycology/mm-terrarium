@@ -1229,7 +1229,8 @@ pending) and treated as the design. In `console/agent.py`:
   so it has a speaker), for MIDI playback. Its zones `bottom`/`middle`/`top`
   split the Tower's `progress` zone into three zones (3/2/3 pixels); the
   first Room that refines a model zone (*Room fixtures and the Tower*).
-  Deux Ara Drop's, BeatsBit's and MetronomeBit's only Room.
+  Deux Ara Drop's, BeatsBit's, CalibrationBit's and MetronomeBit's only
+  Room.
 - `[psus.<name>] amps` with `[[artnet]] psu`: outputs on one PSU sum `max_amps`
   to at most 80 % of it, across every Room (one box, one supply). An output
   with no `psu` is unchecked.
@@ -2510,21 +2511,33 @@ calls `bit_cls(config)`, so an earlier parameter silently gets the
     judged 50 ms behind the grid), else a miss; a slot nobody answers is a
     miss as it closes. A verdict flashes the whole Tower green or red and
     holds responder k in that colour until the ending starts; on the shroom
-    a hit plays the gesture's own effect and a judged miss a dim red. A
+    a hit plays the gesture's own effect and a judged miss a dim red
+    (`miss_pl`), as does a silent miss when no Dev Tower is seated. A
     gesture outside an open slot plays the shroom's dim `idle_<gesture>_pl`.
   - **Endings**: four hits with one gesture earn that gesture's reward
     (`end_tap_*`, `end_swing_*`, `end_squeeze_*`); otherwise a generic
     celebration by hit count (`g4` to `g1`); no hits, none. Four pulses on
     the ending's half notes, each an `end_<key>_p<n>_dt` and `_pl` pair;
-    `end_stop_*` puts both devices back to rest.
+    `end_stop_*` puts both devices back to rest. The swing reward sweeps
+    the bar up and down and starts a yellow `chase` round the whole Tower
+    (eight runs on `primary`, four up the bar and four within two pixels of
+    the responders, once round a second), since Lux Aeterna refuses a zone
+    overlapping `resp1`..`resp4`. The on-grid track switches use
+    `Sequencer.disable(..., purge=False)`, so no drums are purged.
   - **Tilt**: the player's angle maps to a level, 0 degrees 20 percent to
-    80 degrees and past full (`tilt_level`). In the count-in, presentation
-    and answer it sets both devices' shared `gain` lane (cc 20, a
-    `LightCue` the Bit sends itself) and the music's master; the endings
-    always run at full, and the level comes back at the next round.
+    80 degrees full (`tilt_level`); past 90 degrees it folds back as 180
+    minus the angle, so 80 to 100 degrees is full and 180 or more is 20
+    percent again. In the count-in, presentation and answer it sets both
+    devices' shared `gain` lane (cc 20, a `LightCue` the Bit sends itself,
+    never stamped before the last gain cue sent) and the music's master;
+    the endings always run at full, and the level comes back at the next
+    round. `gain_20`, `gain_60` and `gain_100` (cc 20 at 25, 76, 127) fire
+    a tilt level by hand on either device; the Bit never fires them.
   - **No Dev Tower**: the shroom carries the pulse (`pulse_pl`, `beat_pl`)
     and every `_dt` fire is skipped. A Dev Tower joining mid-game is lit
-    from its next beat, at the brightness in force.
+    from its next beat, at the brightness in force; so is a rejoining or
+    replacement player: a device seated once a gain has gone out is sent
+    the gain in force with its next beat, once.
   - No scoring: `result()` is each round's hits, gestures and tempo plus
     `final_bpm`, for the log. Beat lights are held back by calibration's
     saved mean tap delay (`Bit.carried`). The three MIDI tracks under

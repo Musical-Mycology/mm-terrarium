@@ -56,16 +56,19 @@ Start, a gesture just plays the shroom's dim idle effect.
      the presentation counts for the first answer beat. Within 0.35 beat is
      a hit: the Tower flashes green and that beat's responder holds green,
      and the shroom plays the gesture's own effect. Otherwise, or with no
-     gesture, it is a miss in red.
+     gesture, it is a miss: red on the Tower. The shroom shows a dim red
+     when you gestured and missed, and also for a beat you sat out when no
+     Dev Tower is seated.
   3. and 4. **Ending**: half-time drums and four pulses. Four hits with
      the same gesture earn that gesture's reward; any other hits earn a
      generic celebration that grows with the hit count; no hits, nothing.
 - **Tempo** starts at 80 BPM. Four hits raise it 20 (to at most 140) for
   the next round, two or more misses lower it 20 (to no less than 80).
 - **Tilt** the shroom (the gesture panel's slider) to set brightness and
-  Room volume: 0 degrees is 20 percent, 80 degrees and past is full. It
-  acts in the count-in, presentation and answer; endings always run at
-  full.
+  Room volume: 0 degrees is 20 percent, 80 degrees is full, and past 90
+  degrees it folds back (180 minus the angle), so 80 to 100 degrees is
+  full and upside down is 20 percent again. It acts in the count-in,
+  presentation and answer; endings always run at full.
 
 **Driving a simulated player.** The Console's gesture panel sends Tap,
 Double tap and tilt only. A swing comes from the simulated device's own
@@ -85,12 +88,22 @@ tilt angle and level, and the latest timing errors in ms.
 Every light is in the Console's function list (`beat_dt`, `hit_dt`,
 `tap_pl`, `end_swing_p1_dt`, `end_stop_pl` and the rest). Each is a
 DEVICE-target Function, so pick the device to fire it at: names ending
-`_dt` are for the Dev Tower, `_pl` for the player's shroom.
+`_dt` are for the Dev Tower, `_pl` for the player's shroom. `gain_20`,
+`gain_60` and `gain_100` set the tilt brightness on either device.
 
 ## Good to know
 
 - The music is three placeholder MIDI loops under `bits/metronome/assets/`
   until the real tracks replace them.
+- Swapping the MIDI: loops are phased from grid beat 0, the count-in, so a
+  multi-measure loop plays its second measure on each round's
+  presentation. Use one-measure loops, or author them with that offset.
+  Tests pinned to the placeholders need updating when real tracks land:
+  `test_placeholder_midi_is_one_measure_of_what_the_brief_asks`
+  (`tests/test_metronome_declarations.py`),
+  `test_music_is_three_tracks_on_the_rooms_parts` and, if a file carries
+  its own cc 7, `test_drums_go_half_time_for_the_ending_and_back`
+  (`tests/test_metronome_grid.py`).
 - Beat lights are held back by calibration's saved mean tap delay, so run
   CalibrationBit first in the same Terrarium process if you want light and
   sound to meet at the speaker.

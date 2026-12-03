@@ -4,13 +4,13 @@ single-player Lux Aeterna test Bit with no every-beat cc:11 pulse), but
 harness/o2_shroom.py still arms this for any role whose `uses` lists
 `tap`, so it stays; it taps only where it can lock onto a steady pulse.
 
-A human hears the Room's four clicks and taps four back. A headless
-Testshroom hears nothing, but it does SEE its own light: MetronomeBit
-1.0.0 pulsed every joined player's level on every beat (cc:11 60 -> 110,
-back 150 ms later). This class watches the brightness of the frames the device
-actually displays, locks onto those pulses, and reports which beats to
-tap on: the answer beats, index modulo `beats_per_cycle` at or past
-`call_beats`.
+In that game a human heard the Room's four clicks and tapped four back. A
+headless Testshroom heard nothing, but it did SEE its own light:
+MetronomeBit 1.0.0 pulsed every joined player's level on every beat
+(cc:11 60 -> 110, back 150 ms later). This class watches the brightness of
+the frames the device actually displays, locks onto those pulses, and
+reports which beats to tap on: the answer beats, index modulo
+`beats_per_cycle` at or past `call_beats`.
 
 Clock-free and socket-free: the caller passes each displayed frame with
 the O2 time it was displayed at (harness/websim_leds.py's on_show hook,
