@@ -537,3 +537,53 @@ def test_a_non_positive_tempo_is_refused():
     for bad in (0.0, -90.0):
         with pytest.raises(ValueError):
             seq.set_bpm(bad, 4.0)
+
+
+def test_a_tempo_change_a_hair_below_the_cursor_is_accepted():
+    """A beat read back through time_at and beat_at is only as exact as the
+    9-digit snap: a from_beat within 1e-6 beat behind an enabled track's
+    cursor counts as at it; one clearly behind is still refused."""
+    seq = _pulse(80.0)
+    seq.advance(0.0)
+    cursor = seq._tracks["pulse"].cursor
+    seq.set_bpm(100.0, cursor - 1e-7)
+    assert seq.bpm == 100.0
+    seq = _pulse(80.0)
+    seq.advance(0.0)
+    with pytest.raises(ValueError):
+        seq.set_bpm(100.0, cursor - 1e-3)
+    assert seq.bpm == 80.0
+
+
+def _disabled_after(purge):
+    synth = mf((0, 0xB0, 64, 127), *note(60, 0, 8), *note(62, 0, 0.5),
+               *note(64, 4, 5), end=8)
+    seq = started(synth=dict(midi=synth, part=1, loop=True))
+    seq.enable("synth", T0)
+    run(seq, T0, seq.time_at(1))
+    at = seq.time_at(2)
+    kw = {} if purge is None else {"purge": purge}
+    return seq, at, seq.disable("synth", at, **kw)
+
+
+def test_disable_purges_by_default_and_on_purge_true():
+    for purge in (None, True):
+        seq, at, cues = _disabled_after(purge)
+        assert cues == [
+            MusicPurge(ROOM, "synth"),
+            MusicCue(ROOM, 0x80 | 1, 60, 0, at, tag="synth"),
+            MusicCue(ROOM, 0x80 | 1, 62, 0, at, tag="synth"),
+            MusicCue(ROOM, 0xB0 | 1, 64, 0, at, tag="synth"),
+        ]
+        assert not seq.is_on("synth")
+
+
+def test_disable_with_purge_false_only_releases_at_its_at():
+    seq, at, cues = _disabled_after(False)
+    assert cues == [
+        MusicCue(ROOM, 0x80 | 1, 60, 0, at, tag="synth"),
+        MusicCue(ROOM, 0x80 | 1, 62, 0, at, tag="synth"),
+        MusicCue(ROOM, 0xB0 | 1, 64, 0, at, tag="synth"),
+    ]
+    assert not seq.is_on("synth")
+    assert run(seq, at, at + 5) == []

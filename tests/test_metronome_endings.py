@@ -11,16 +11,27 @@ from bits.metronome.lights import (
     DEVTOWER_LIGHT,
     DEVTOWER_ZONES,
     DT_BARFILL_FRACTION,
+    DT_CHASE_HUE,
     DT_CHASE_TRIG,
     DT_RAINBOW_LEVEL,
     DT_RESP_HUE,
     DT_RESP_TRIG,
     DT_SPARKLE_DENSITY,
+    DT_SWEEP_DOWN_HUE,
+    DT_SWEEP_DOWN_TRIG,
+    DT_SWEEP_UP_HUE,
+    DT_SWEEP_UP_TRIG,
     PL_RAINBOW_LEVEL,
     PL_SPARKLE_DENSITY,
     PLAYER_LIGHT,
 )
-from bits.metronome.metronome_bit import ANSWER_OFF, END_BEAT, ROUNDS, round_start
+from bits.metronome.metronome_bit import (
+    ANSWER_OFF,
+    END_BEAT,
+    ROUNDS,
+    pulse_beat,
+    round_start,
+)
 from control.bit import MEAN_TAP_DELAY_S
 from tests.metronome_helpers import (
     DEVTOWER,
@@ -33,8 +44,10 @@ from tests.metronome_helpers import (
     count,
     fired,
     joined,
+    play_round,
     press_start,
     run_until,
+    started,
     time_of,
     times,
 )
@@ -211,20 +224,47 @@ def test_end_stop_rests_everything_an_ending_may_leave_on():
     assert set(steps("end_stop_pl")) == {(PL_SPARKLE_DENSITY, 0), (PL_RAINBOW_LEVEL, 0)}
 
 
-def test_the_swing_reward_walks_a_yellow_responder_round_the_tower():
+def test_the_swing_reward_starts_a_yellow_chase_once_and_sweeps_each_pulse():
+    """Spec 4.6: the swing reward chases round the responders. Lux Aeterna
+    refuses overlapping zones, so the chase runs round `primary`; pulse 1
+    colours then starts it, end_stop_dt stops it, and no pulse touches a
+    responder latch."""
     table = _bit().function_table.functions
 
     def steps(name):
         return [step.cue[2:] for step in table[name].script]
 
     yellow = round(0.17 * 127)
+    p1 = steps("end_swing_p1_dt")
+    assert p1.index((DT_CHASE_HUE, yellow)) < p1.index((DT_CHASE_TRIG, 127))
     for n in range(1, 5):
         s = steps(f"end_swing_p{n}_dt")
-        k = n - 1
-        assert (DT_RESP_HUE[k], yellow) in s and (DT_RESP_TRIG[k], 127) in s
-        assert s.index((DT_RESP_HUE[k], yellow)) < s.index((DT_RESP_TRIG[k], 127))
+        sweep, hue = ((DT_SWEEP_UP_TRIG, DT_SWEEP_UP_HUE) if n % 2
+                      else (DT_SWEEP_DOWN_TRIG, DT_SWEEP_DOWN_HUE))
+        assert s.index((hue, yellow)) < s.index((sweep, 127))
+        assert not {cc for cc, _ in s} & {*DT_RESP_TRIG, *DT_RESP_HUE}
+        assert all(32 <= cc <= 56 for cc, _ in s)
         if n > 1:
-            assert (DT_RESP_TRIG[k - 1], 0) in s
+            assert DT_CHASE_TRIG not in {cc for cc, _ in s}
+    assert (DT_CHASE_TRIG, 0) in steps("end_stop_dt")
+
+
+def test_the_chase_goes_round_at_least_once_in_two_beats_at_80():
+    chase = [i for i in DEVTOWER_LIGHT["instruments"] if i["instrument"] == "chase"]
+    assert len(chase) == 1 and not [lane for lane in chase[0]["lanes"]
+                                    if lane["dest"] == "rate"]
+    params = chase[0]["params"]
+    assert params["segments"] / params["rate"] <= 2 * 60.0 / 80
+
+
+def test_the_swing_reward_lights_the_responders():
+    pytest.importorskip("luxaeterna")
+    frames = _render_ending("swing")
+    responders = frames[:, 4 * 100:]    # 4 bytes a pixel, the bar first
+    assert responders.max() > 0.0
+    lit = {int(np.argmax(f.reshape(-1, 4).max(axis=1)[100:] > 0)) // 24
+           for f in frames if f.reshape(-1, 4)[100:].max() > 0}
+    assert len(lit) >= 2                # the chase moves between responders
 
 
 def test_a_silent_last_slot_still_lights_its_ending_on_its_beat():
@@ -319,3 +359,21 @@ def test_after_the_last_round_both_devices_are_dark_within_a_measure(last, key):
         assert not queue
         assert lit > 0.0, surface
         assert frame.max() == 0.0, surface
+
+
+def test_at_140_a_silent_last_slot_still_owes_each_pulse_once_on_its_beat():
+    """Three rounds of four taps climb to 140 BPM; round 3's fourth slot is
+    silent, so it closes after the walk has passed the ending's downbeat.
+    Each g3 pulse fires exactly once on each device, at its own beat."""
+    bit = started(horizon=HORIZON)
+    cues = []
+    for r in range(3):
+        cues += play_round(bit, r, ["tap"] * 4)
+    cues += play_round(bit, 3, ["tap", "tap", "tap", None])
+    assert bit._bpms[3] == 140
+    cues += run_until(bit, time_of(bit, round_start(4)) + 0.1)
+    assert bit._endings[3] == "g3"
+    for n in range(1, 5):
+        beat = time_of(bit, pulse_beat(3, n))
+        assert _times(cues, f"end_g3_p{n}_dt") == pytest.approx([beat])
+        assert _times(cues, f"end_g3_p{n}_pl") == pytest.approx([beat])

@@ -261,8 +261,10 @@ def test_status_before_and_after_start():
 def test_with_no_dev_tower_the_beat_shows_on_the_player():
     bit = started(devtower=False)
     fires = _run(bit, beats=12)
+    # The silent answer slots show as miss_pl, with no Tower to show them.
     assert {(n, d) for n, d, _ in fires} == {("pulse_pl", PLAYER),
-                                              ("beat_pl", PLAYER)}
+                                              ("beat_pl", PLAYER),
+                                              ("miss_pl", PLAYER)}
     assert _times(fires, "beat_pl") == pytest.approx(
         [BEAT0 + i * BEAT_S for i in range(4, 8)])
     assert len(_times(fires, "pulse_pl")) == 8
@@ -292,3 +294,25 @@ def test_music_is_three_tracks_on_the_rooms_parts():
              if isinstance(c, MusicCue) and c.tag == "drums"
              and c.status & 0xF0 == 0x90 and c.data2 > 0]
     assert kicks == [0.0, 1.0, 2.0, 3.0, 4.0]
+
+
+def test_a_whole_game_purges_nothing_and_every_kick_before_a_switch_plays():
+    """The track switches are on the grid, where the walk has advanced the
+    track exactly, so no MusicPurge goes out: a purge is applied on arrival,
+    a look-ahead and a horizon before the beat, and would eat the drums
+    still queued for that gap."""
+    bit = _started()
+    cues = _run_cues(bit, beats=4 + 16 * 8 + 5)
+    assert not [c for c in cues if isinstance(c, MusicPurge)]
+    kicks = [round((c.when - BEAT0) / BEAT_S, 6) for c in cues
+             if isinstance(c, MusicCue) and c.tag == "drums"
+             and c.status & 0xF0 == 0x90 and c.data2 > 0
+             and c.when < BEAT0 + 20 * BEAT_S]
+    # Round 0 at 80 BPM: every beat of the count-in, presentation and answer
+    # up to the switch to half time at beat 12.
+    assert kicks == [float(b) for b in range(12)]
+    # And each switch still releases what the track struck, on its beat.
+    offs = [round((c.when - BEAT0) / BEAT_S, 6) for c in cues
+            if isinstance(c, MusicCue) and c.tag == "drums"
+            and c.status & 0xF0 == 0x80 and c.when < BEAT0 + 20 * BEAT_S]
+    assert 12.0 in offs

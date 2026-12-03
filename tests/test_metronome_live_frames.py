@@ -166,6 +166,47 @@ def test_a_replacement_tower_takes_every_fire_and_the_gain():
     assert _tower_gains(cues, "devtower2")[0][1] == round(tilt_level(30) * 127)
 
 
+def _player_gains(cues, dev):
+    return [g for g in gains(cues) if g[0] == dev]
+
+
+def test_a_replacement_player_gets_the_gain_in_force_once():
+    bit = _bit()
+    bit.on_join("ie1", "player"); bit.on_join("devtower1", "devtower")
+    _start(bit)
+    _run(bit, beats=5)                          # into round 0's presentation
+    assert gains(tilt(bit, 30))
+    level = round(tilt_level(30) * 127)
+    first = time_of(bit, bit._next_beat)
+    bit.on_join("ie2", "player")
+    cues = tick(bit, beats=1, start_beat=5)
+    assert _player_gains(cues, "ie2") == [pytest.approx(("ie2", level, first))]
+    assert not _player_gains(cues, "ie1") and not _tower_gains(cues)
+    # Once: the beats after it send ie2 nothing until the walk's own 127
+    # at the ending.
+    later = tick(bit, beats=round_start(0) + ENDING_OFF - 6, start_beat=6)
+    assert [v for _, v, _ in _player_gains(later, "ie2")] == [127]
+
+
+def test_a_rejoining_player_gets_the_gain_in_force_once():
+    bit = _bit(); bit.on_join("ie1", "player"); _start(bit)
+    _run(bit, beats=5)
+    tilt(bit, 50)
+    bit.on_join("ie1", "solo")                  # gone
+    bit.on_join("ie1", "player")                # and back
+    first = time_of(bit, bit._next_beat)
+    cues = tick(bit, beats=1, start_beat=5)
+    assert _player_gains(cues, PLAYER) == [
+        pytest.approx((PLAYER, round(tilt_level(50) * 127), first))]
+
+
+def test_a_player_seated_before_any_gain_is_owed_none():
+    bit = _bit(); _start(bit)
+    _run(bit, beats=2)
+    bit.on_join("ie1", "player")
+    assert not gains(tick(bit, beats=2, start_beat=2))
+
+
 def _late_join_cues(stall: bool):
     """The player alone, a tilt, then devtower1 joining in the presentation;
     from the join on, ticked at 44 Hz or in one stalled call."""
@@ -391,6 +432,8 @@ def test_live_hit_latches_the_responder_green_until_the_ending():
 
 def test_live_a_flash_is_dark_within_its_decay():
     rig = _Rig(); rig.start()
+    # Lit first, in the same rig, so the dark frame is the flash's decay.
+    assert _lit(rig.tower_frame_at(rig.beat(4) + 0.02), range(0, 100)) == 100
     assert _lit(rig.tower_frame_at(rig.beat(4) + 0.15 + 2 / 44), range(0, 100)) == 0
 
 
@@ -400,3 +443,41 @@ def test_live_frame_lateness_is_recorded():
     print(f"METRONOME_FRAME_LATENESS_MS p50={p50:.1f} p95={p95:.1f}")
     assert math.isfinite(p50) and math.isfinite(p95)
     assert 0 <= p50 <= p95
+
+
+def test_live_every_function_fires_by_hand_at_a_device_and_none_without():
+    """Spec section 5: the operator fires each Function from the Console,
+    picking the device. Through GameServer.fire_function as the Console
+    does: every name fires (None) at its device, `_dt` at devtower1, `_pl`
+    at ie1, a gain_ level at both; with no device each is refused."""
+    from control.functions import FIRED_BY_ADMIN_MANUAL
+    rig = _Rig()
+    names = sorted(rig.bit.function_table.functions)
+    assert {"gain_20", "gain_60", "gain_100"} <= set(names)
+    for name in names:
+        if name.endswith("_dt"):
+            devs = ("devtower1",)
+        elif name.endswith("_pl"):
+            devs = ("ie1",)
+        else:
+            devs = ("devtower1", "ie1")
+        for dev in devs:
+            assert rig.gs.fire_function(name, fired_by=FIRED_BY_ADMIN_MANUAL,
+                                        dev=dev) is None, (name, dev)
+        refusal = rig.gs.fire_function(name, fired_by=FIRED_BY_ADMIN_MANUAL)
+        assert isinstance(refusal, str) and "no device" in refusal, name
+
+
+def test_live_an_unsynced_tap_is_judged_on_controls_clock():
+    """An o2lite device sends -1 until its clock syncs: Control judges the
+    tap at its own clock instead, and nothing raises."""
+    rig = _Rig(); rig.start()
+    t = rig.beat(8) + 0.050                     # dead on the judged beat
+    rig.run_until(t)
+    rig.server.deliver("c2", "/game/tap", "sft", ["ie1", 0.0, -1.0])
+    rig.run(0.2)
+    status = rig.bit.status()
+    assert status["verdicts"][0] == "hit"
+    # Judged when Control handled it, within a tick of `t`, not at -1.
+    assert len(status["errors_ms"]) == 1
+    assert 0.0 <= status["errors_ms"][0] <= 1000.0 * TICK

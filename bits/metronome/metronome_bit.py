@@ -7,9 +7,10 @@ capacity 1, sorted by dev id in admits() as BeatsBit does; anything else
 falls through to its own solo role. The role is `devtower`, not `tower`,
 because the MIDITEST Room's fixture is already called `tower`. The game
 plays with no Dev Tower: every _dt fire is skipped and the shroom stands in
-for the grid lights (pulse_pl, beat_pl). A Dev Tower may join at any time,
-or replace the one seated; its next beat's fires reach it, with the light
-gain in force.
+for the grid lights (pulse_pl, beat_pl). Either device may join at any
+time, or replace the one seated; its next beat's fires reach it, and a
+device seated once a gain has gone out is sent the gain in force with that
+beat, once.
 
 Every light is a Lux Aeterna preset instance (lights.py's PLAYER_LIGHT and
 DEVTOWER_LIGHT) driven through a declared Function (lights.function_table).
@@ -26,8 +27,11 @@ far as the Sequencer's look-ahead reaches: for each beat it first advances
 the music to exactly that beat, then does that beat's work (a round close
 still owed, the tempo change, the track switches, the beat's light). So a
 stalled tick, however late, emits every beat once and in grid order, and
-set_bpm never lands behind a track's cursor. Every light is stamped with its
-own beat's time plus the calibrated light delay.
+set_bpm never lands behind a track's cursor. The track switches are on the
+grid, where the walk has advanced the track exactly, so they purge nothing
+(Sequencer.disable(purge=False)): a purge would drop the drums still queued
+for the look-ahead before the switch. Every light is stamped with its own
+beat's time plus the calibrated light delay.
 
 Judging. The seated player's tap, swing or squeeze is judged at its own
 moment, `at - cue_horizon` (Control has already put the device's sensed_at
@@ -38,7 +42,8 @@ slot is its verdict, a hit or a miss, lit at the handler's `at`; anything
 else (another slot's second gesture, outside the four slots, before Start,
 after the end) plays the shroom's idle effect. A slot nobody answered is
 closed as a miss by the walk once its slot_close time is a horizon behind
-`at`, stamped at that time. The walk takes slot closes and grid beats in
+`at`, stamped at that time; with no Dev Tower seated it shows as the
+shroom's dim red miss_pl, as a judged miss does. The walk takes slot closes and grid beats in
 the order a 44 Hz tick would, so a stall gives the same cues. A round closes
 once all four slots have a verdict, long before its next downbeat; that
 downbeat closes any slot still open anyway, so set_bpm always has a tempo.
@@ -59,11 +64,13 @@ rounds.tilt_level to a level from 0.2 (upright) to 1.0 (80 degrees and
 past). In the count-in, presentation and answer phases (the phase of the
 tilt's moment, `at - cue_horizon`, as for a gesture) the handler sends the
 level to the GAIN_CC lane of the player and of the Dev Tower if seated, as
-LightCues at `at`, and to the music through Sequencer.set_master. This is
-the one place the Bit emits a light cue itself: a gain is a continuous
-control, not an effect, and no Function writes GAIN_CC. A tilt whose 7-bit
-gain equals the last one sent to the devices (by the handler or the walk)
-sends nothing. In an ending a tilt sends nothing but is remembered: the
+LightCues at `at` (or at the last gain cue's own time if that is later,
+so a restore the walk stamped with the light delay never overrides it), and
+to the music through Sequencer.set_master. This is where the Bit emits a
+light cue itself: a gain is a continuous control, not an effect. The
+gain_20, gain_60 and gain_100 Functions are for an operator only. A tilt
+whose 7-bit gain equals the last one sent to the devices (by the handler or
+the walk) sends nothing. In an ending a tilt sends nothing but is remembered: the
 walk sends gain 127 and master 1.0 at each ending's first beat and, at the
 next round's first beat, the level for the last angle received, each gain
 stamped with the beat plus the light delay and each master with the beat,
@@ -221,9 +228,12 @@ class MetronomeBit(Bit):
         self._tilt: float = 0
         self._level = 1.0
         self._sent_gain: int | None = None
-        # A Dev Tower seated after a gain went out has never had it: it is
-        # owed the gain in force with its first beat (_beat).
-        self._tower_gain_owed = False
+        # The `when` of the latest gain cue sent (-inf before any): a
+        # handler's gain is never stamped before it.
+        self._gain_when = -math.inf
+        # Devices seated after a gain went out have never had it: each is
+        # owed the gain in force with its next beat (_beat).
+        self._gain_owed: set[str] = set()
 
     # -- declarations -----------------------------------------------------
 
@@ -263,17 +273,22 @@ class MetronomeBit(Bit):
     def on_join(self, dev: str, role_name: str) -> None:
         """Seat `dev` at any time. A device rejoining into another role
         gives up the seat it held; a later devtower takes the seat from the
-        one before it, which simply gets no more fires. A Dev Tower seated
-        once a gain has gone out is owed it with its first beat."""
+        one before it, which simply gets no more fires; so does a later
+        player. A device seated once a gain has gone out is owed it with its
+        next beat."""
         if self.player == dev:
             self.player = None
         if self.devtower == dev:
             self.devtower = None
+        self._gain_owed.discard(dev)
         if role_name == "player":
             self.player = dev
         elif role_name == "devtower":
             self.devtower = dev
-            self._tower_gain_owed = self._sent_gain is not None
+        else:
+            return
+        if self._sent_gain is not None:
+            self._gain_owed.add(dev)
 
     # -- the Console ------------------------------------------------------
 
@@ -308,7 +323,7 @@ class MetronomeBit(Bit):
         return {"state": state, "round": r + 1, "phase": phase,
                 "bpm": self._bpms[min(r, len(self._bpms) - 1)],
                 "verdicts": verdicts, "tilt": round(self._tilt),
-                "level": self._level,
+                "level": round(self._level, 3),
                 "errors_ms": list(self._errors_ms)}
 
     def result(self) -> dict:
@@ -342,7 +357,7 @@ class MetronomeBit(Bit):
         try:
             at = float(at)
             angle = args[1]
-        except (TypeError, ValueError, IndexError, KeyError):
+        except (TypeError, ValueError, OverflowError, IndexError, KeyError):
             return []
         if not math.isfinite(at) or not _usable_angle(angle):
             return []
@@ -363,7 +378,7 @@ class MetronomeBit(Bit):
             music = False
         if value == self._sent_gain:
             return []
-        out = self._gain_cues(value, at)
+        out = self._gain_cues(value, max(at, self._gain_when))
         if music:
             out += self._set_master(self._level, at)
         return out
@@ -379,7 +394,8 @@ class MetronomeBit(Bit):
         if r + 1 >= ROUNDS or self._next_beat <= nxt or value == self._sent_gain:
             return []
         t_rs = self._seq.time_at(nxt)
-        return (self._gain_cues(value, max(at, t_rs + self._light_delay()))
+        return (self._gain_cues(value, max(at, t_rs + self._light_delay(),
+                                           self._gain_when))
                 + self._set_master(self._level, max(at, t_rs)))
 
     def _set_master(self, level: float, when: float) -> list:
@@ -391,13 +407,13 @@ class MetronomeBit(Bit):
 
     def _gain_cues(self, value: int, when: float) -> list:
         """The 7-bit gain `value` on the GAIN_CC lane of the player and the
-        Dev Tower, each if seated, at `when`; noted as the last sent. A Dev
-        Tower owed the gain has it now."""
+        Dev Tower, each if seated, at `when`; noted as the last sent, with
+        its time. A seated device owed the gain has it now."""
         self._sent_gain = value
-        if self.devtower is not None:
-            self._tower_gain_owed = False
-        return [LightCue(d, CC, GAIN_CC, value, when=when)
-                for d in (self.player, self.devtower) if d is not None]
+        self._gain_when = max(self._gain_when, when)
+        seated = [d for d in (self.player, self.devtower) if d is not None]
+        self._gain_owed.difference_update(seated)
+        return [LightCue(d, CC, GAIN_CC, value, when=when) for d in seated]
 
     def _on_gesture(self, gesture: str, dev: str, at) -> list:
         """The seated player's gesture: judged in the open slot its moment
@@ -408,7 +424,7 @@ class MetronomeBit(Bit):
             return []
         try:
             at = float(at)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return []
         if not math.isfinite(at):
             return []
@@ -420,6 +436,8 @@ class MetronomeBit(Bit):
         error = beat_error(moment, beat_time, beat_s)
         hit = is_hit(error)
         self._slots[r][k] = (hit, gesture)
+        # The error kept is beat_error's: lateness counted from the end of
+        # the 20 ms late grace, so a gesture within the grace shows 0.
         self._errors_ms = (self._errors_ms
                            + [round(error * beat_s * 1000.0, 1)])[-ERRORS_KEPT:]
         out = self._verdict_fires(k, hit, gesture, at)
@@ -457,16 +475,21 @@ class MetronomeBit(Bit):
     def _verdict_fires(self, k: int, hit: bool, gesture: str | None,
                        at: float) -> list:
         """What answer slot k's verdict lights, at `at`: the whole Dev Tower
-        and responder k+1 green or red, if a Dev Tower is seated; and, for a
-        judged gesture, the shroom's own effect on a hit or a dim red miss."""
+        and responder k+1 green or red, if a Dev Tower is seated; and on the
+        shroom, for a judged gesture, its own effect on a hit or a dim red
+        miss, and for a silent miss (`gesture` None) the dim red only when
+        no Dev Tower is seated, so the miss still shows somewhere."""
         word = "hit" if hit else "miss"
         out: list = []
         if self.devtower is not None:
             out += [FireFunction(f"{word}_dt", self.devtower, at),
                     FireFunction(f"resp{k + 1}_{word}_dt", self.devtower, at)]
-        if gesture is not None and self.player is not None:
-            out.append(FireFunction(f"{gesture}_pl" if hit else "miss_pl",
-                                    self.player, at))
+        if self.player is not None:
+            if gesture is not None:
+                out.append(FireFunction(f"{gesture}_pl" if hit else "miss_pl",
+                                        self.player, at))
+            elif self.devtower is None:
+                out.append(FireFunction("miss_pl", self.player, at))
         return out
 
     def _close_if_judged(self, r: int) -> list:
@@ -507,6 +530,9 @@ class MetronomeBit(Bit):
             for k, verdict in enumerate(self._slots[r]):
                 if verdict is not None:
                     continue
+                # At a horizon well above the default, a silent fourth
+                # slot's close (and so its responder latch) can be stamped
+                # after the ending's resp_clear_dt, leaving it lit.
                 due = (slot_close(self._answer_beat(r, k), beat_s)
                        + self.cue_horizon)
                 if due > limit:
@@ -590,7 +616,7 @@ class MetronomeBit(Bit):
         elif b == END_BEAT:
             out += self._close_due(math.inf)        # a backstop: closed by now
             for name, _ in TRACKS:
-                out += seq.disable(name, when)
+                out += seq.disable(name, when, purge=False)
             # The last round's ending stops one measure before done, so
             # both devices are dark by then.
             out += self._fire_both("end_stop", when)
@@ -603,22 +629,27 @@ class MetronomeBit(Bit):
             seq.set_bpm(self._bpms[min(r, len(self._bpms) - 1)], b)
             # Back to the level for the last angle received, set between the
             # drop and the entry so the entering track's cc 7 is scaled by it.
-            out += seq.disable("drums_half", when)
+            out += seq.disable("drums_half", when, purge=False)
             out += self._set_level(self._level, when)
             out += seq.enable("drums", when)
             out += self._fire_both("end_stop", when)    # round r - 1's ending
         elif b == round_start(r) + ENDING_OFF:
-            out += seq.disable("drums", when)
+            out += seq.disable("drums", when, purge=False)
             out += self._set_level(1.0, when)       # the ending runs at full
             out += seq.enable("drums_half", when)
             out += self._fire_dt("resp_clear_dt", when)
-        if self._tower_gain_owed and self.devtower is not None:
-            # A Dev Tower seated since the last gain went out: the gain in
+        for dev in (self.player, self.devtower):
+            if dev is None or dev not in self._gain_owed:
+                continue
+            # A device seated since the last gain went out: the gain in
             # force (127 in an ending, else the tilt level) ahead of this
-            # beat's lights, so it never shows them at a stale brightness.
-            self._tower_gain_owed = False
-            out.append(LightCue(self.devtower, CC, GAIN_CC, self._sent_gain,
-                                when=when + self._light_delay()))
+            # beat's lights, so its beat lights never show at a stale
+            # brightness. Verdict flashes and responders have no gain lane.
+            self._gain_owed.discard(dev)
+            gain_at = when + self._light_delay()
+            self._gain_when = max(self._gain_when, gain_at)
+            out.append(LightCue(dev, CC, GAIN_CC, self._sent_gain,
+                                when=gain_at))
         pulse = ending_pulse(b)
         if pulse is not None:
             out += self._ending_fires(*pulse, when)

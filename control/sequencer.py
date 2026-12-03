@@ -25,12 +25,18 @@ rather than on the next bar:
   if the track was switched back on and off within that gap. So the
   struck set is never cleared between disables (at most 128 keys). A
   redundant note-off or pedal-up is a no-op on the synth; a missing one is
-  a hung note.
+  a hung note. `disable(..., purge=False)` skips the purge and sends only
+  those releases: for a caller that switches on the grid, after `advance`
+  has brought the track exactly to `at`, so nothing of it is queued past
+  `at` and a purge would only drop what is still to play before it.
 
 One-shots (`loop=False`) start on the next whole beat via `play_once` and
 switch themselves off after their last event.
 
-The file's own tempo is ignored (everything plays at this Sequencer's bpm),
+The grid is a tempo map: it starts at the constructor's bpm, and
+`set_bpm(bpm, from_beat)` changes the tempo from a beat onward without
+moving any beat before it, so `beat_at` and `time_at` read through every
+change. The file's own tempo is ignored (everything plays on this grid),
 and its CC 7 is scaled by `set_master`, so a file that sends full volume can
 never override a ducked master.
 
@@ -57,6 +63,12 @@ _SNAP_DIGITS = 9
 
 # `enable` re-strikes a note under way only if this many beats of it remain.
 _CHASE_MIN_BEATS = 1.0
+
+# `set_bpm` treats a `from_beat` within this many beats behind an enabled
+# track's cursor as at it: a beat time read back through `beat_at` is only
+# as exact as the _SNAP_DIGITS snap, so a caller changing tempo exactly at
+# the cursor may land a hair below it.
+_CURSOR_EPS_BEATS = 1e-6
 
 
 def _snap(beat: float) -> float:
@@ -189,7 +201,9 @@ class Sequencer:
 
     @property
     def bpm(self) -> float:
-        """The latest tempo: the last `set_bpm`'s, else the base tempo."""
+        """The latest tempo: the last `set_bpm`'s, else the base tempo.
+        It reports the last scheduled tempo, which may take effect at a
+        beat still in the future."""
         return self._segments[-1][2] if self._segments else self._bpm0
 
     @bpm.setter
@@ -221,14 +235,15 @@ class Sequencer:
         played moves. `from_beat` may not precede the last change's beat, nor
         any enabled track's cursor (the beat it has emitted up to): a change
         behind that would disagree with cues already queued. A change exactly
-        at the cursor is fine, so call this before `advance` on the tick the
-        look-ahead first reaches `from_beat`."""
+        at the cursor is fine (within _CURSOR_EPS_BEATS of it), so call this
+        before `advance` on the tick the look-ahead first reaches
+        `from_beat`."""
         if self._t0 is None:
             raise RuntimeError("Sequencer.start() has not been called")
         if bpm <= 0:
             raise ValueError(f"bpm must be positive, got {bpm}")
         for tr in self._tracks.values():
-            if tr.on and from_beat < tr.cursor:
+            if tr.on and from_beat < tr.cursor - _CURSOR_EPS_BEATS:
                 raise ValueError(
                     f"tempo change at beat {from_beat} is behind track "
                     f"{tr.name}, already emitted up to beat {tr.cursor}")
@@ -269,15 +284,17 @@ class Sequencer:
                     tr.struck.add(n.key)
         return out
 
-    def disable(self, name: str, at: float) -> list:
+    def disable(self, name: str, at: float, *, purge: bool = True) -> list:
         """Drop the track at `at`: purge its queued cues, then at `at` a
         note-off for every key it has struck since `start()` and CC 64 = 0
         -- whether or not it believes them released, since the purge may
-        have eaten the release (see the module doc)."""
+        have eaten the release (see the module doc). With `purge=False` no
+        MusicPurge is sent, only those releases: for a switch on the grid,
+        once `advance` has brought the track exactly to `at`."""
         tr = self._tracks[name]
         if not tr.on:
             return []
-        out: list = [MusicPurge(self.dev, name)]
+        out: list = [MusicPurge(self.dev, name)] if purge else []
         out += [self._cue(tr, 0x80, key, 0, at) for key in sorted(tr.struck)]
         out.append(self._cue(tr, 0xB0, 64, 0, at))
         tr.on = False

@@ -308,3 +308,48 @@ def test_handlers_only_ever_fire_functions():
     assert not [c for c in cues
                 if isinstance(c, (LightCue, PixelFlashCue, SolidCue, tuple))
                 and not (isinstance(c, LightCue) and c.data1 == GAIN_CC)]
+
+
+# -- the final fix wave ---------------------------------------------------------
+
+def _silent_closes(bit):
+    """Round 0's four silent slots' close times, in the `at` frame."""
+    beat_s = time_of(bit, 9) - time_of(bit, 8)
+    return [slot_close(time_of(bit, round_start(0) + ANSWER_OFF + k), beat_s)
+            + bit.cue_horizon for k in range(4)]
+
+
+def test_with_no_dev_tower_a_silent_miss_shows_on_the_shroom():
+    bit = _at_answer(devtower=False)
+    cues = _run_until(bit, _beat(13))
+    assert [(n, d) for n, d, _ in fired(cues) if n == "miss_pl"] == \
+        [("miss_pl", PLAYER)] * 4
+    assert [at for n, _, at in fired(cues) if n == "miss_pl"] == \
+        pytest.approx(_silent_closes(bit))
+    assert bit.status()["verdicts"] == ["miss"] * 4
+
+
+def test_with_a_dev_tower_a_silent_miss_stays_off_the_shroom():
+    bit = _at_answer()
+    cues = _run_until(bit, _beat(13))
+    assert _count(cues, "miss_pl") == 0 and _count(cues, "miss_dt") == 4
+
+
+def test_with_no_dev_tower_a_stall_gives_the_same_silent_misses():
+    ticked = _at_answer(devtower=False)
+    ticked_cues = _run_until(ticked, _beat(21))
+    stalled = _at_answer(devtower=False)
+    stalled_cues = stalled.fires(_beat(21))
+
+    def lights(cues):
+        return [(n, d, round(at, 6)) for n, d, at in fired(cues)]
+
+    assert lights(stalled_cues) == lights(ticked_cues)
+    assert _count(stalled_cues, "miss_pl") == 4
+
+
+@pytest.mark.parametrize("verb", ["tap", "swing", "squeeze"])
+def test_a_huge_int_at_is_refused_not_raised(verb):
+    bit = _at_answer()
+    assert bit.verb_handlers()[verb](PLAYER, [PLAYER], 10 ** 400) == []
+    assert bit.status()["verdicts"] == ["-"] * 4

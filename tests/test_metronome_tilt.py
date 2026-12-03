@@ -155,11 +155,13 @@ def test_the_walks_gain_lands_with_the_lights_and_the_master_on_the_beat():
 
 
 def test_a_late_tilt_in_the_ending_is_restored_at_the_next_round():
+    # Tilted to 0 degrees, not 80: the restore's 25 tells "the angle
+    # remembered" from the ending's full 127.
     bit = _at_answer(); _tilt(bit, 40.0)
     _run_cues_until(bit, _beat(18))
-    assert _tilt(bit, 80.0, moment=_beat(18)) == []
-    assert bit.status()["level"] == pytest.approx(1.0)
-    assert _gain(_run_cues_between(bit, _beat(19), _beat(20) + 0.1)) == 127
+    assert _tilt(bit, 0.0, moment=_beat(18)) == []
+    assert bit.status()["level"] == pytest.approx(0.2)
+    assert _gain(_run_cues_between(bit, _beat(19), _beat(20) + 0.1)) == 25
 
 
 @pytest.mark.parametrize("bad", [None, "40", float("nan"), float("inf"),
@@ -346,3 +348,42 @@ def test_a_late_tilt_in_the_last_ending_restores_nothing():
     out = _tilt(bit, 0.0, moment=end + 0.1)     # after it: the gain only
     assert {(d, v) for d, v, _ in gains(out)} == {(PLAYER, 25), (DEVTOWER, 25)}
     assert not [c for c in out if isinstance(c, MusicCue)]
+
+
+# -- the final fix wave ---------------------------------------------------------
+
+def test_a_tilt_just_after_a_downbeat_lands_after_the_delayed_restore():
+    """Light delay 0.150 s above the 0.060 s horizon: the walk stamps round
+    1's restore at its downbeat plus 0.150, so a tilt in the round's first
+    0.09 s is stamped at that restore, never before it, and so never
+    overridden by it."""
+    bit = joined(horizon=HORIZON)
+    bit.carried[MEAN_TAP_DELAY_S] = 0.150
+    press_start(bit)
+    run_until(bit, _beat(7.5)); _tilt(bit, 0.0)        # 25, in round 0
+    rs1 = time_of(bit, round_start(1))
+    restore = run_until(bit, rs1 + 0.01)
+    assert gains(restore)[-2:] == [pytest.approx((PLAYER, 25, rs1 + 0.150)),
+                                   pytest.approx((DEVTOWER, 25, rs1 + 0.150))]
+    out = _tilt(bit, 80.0, moment=rs1 + 0.01)          # at = rs1 + 0.07
+    assert {(d, v) for d, v, _ in gains(out)} == {(PLAYER, 127), (DEVTOWER, 127)}
+    assert all(w >= rs1 + 0.150 for _, _, w in gains(out))
+    # The last gain each device applies (by time, then emission order) is
+    # the tilt's, so a repeat of the same angle rightly sends nothing.
+    applied = {}
+    for d, v, w in sorted(gains(restore) + gains(out), key=lambda g: g[2]):
+        applied[d] = v
+    assert applied == {PLAYER: 127, DEVTOWER: 127}
+    assert _tilt(bit, 80.0, moment=rs1 + 0.02) == []
+
+
+def test_a_huge_int_at_is_refused_not_raised():
+    bit = _at_answer()
+    assert bit.verb_handlers()["tilt"](PLAYER, [PLAYER, 40.0], 10 ** 400) == []
+    assert bit.status()["level"] == 1.0
+
+
+def test_status_rounds_the_level_to_three_places():
+    bit = _at_answer(); _tilt(bit, 40.0)
+    assert bit.status()["level"] == 0.6
+    assert repr(bit.status()["level"]) == "0.6"

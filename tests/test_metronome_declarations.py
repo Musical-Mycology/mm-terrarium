@@ -234,7 +234,7 @@ def test_instrument_table():
         ("sweep", "bar", (("direction", "up"), ("duration", 0.5)), ("gain", "hue", "trigger")),
         ("sweep", "bar", (("direction", "down"), ("duration", 0.5)), ("gain", "hue", "trigger")),
         ("sparkle", "primary", (), ("density", "gain", "hue", "white")),
-        ("chase", "bar", (("segments", 4),), ("gain", "hue", "trigger")),
+        ("chase", "primary", (("rate", 8.0), ("segments", 8)), ("gain", "hue", "trigger")),
         ("rainbow", "primary", (("level", 0.0),), ("level",)),
     ])
     assert rows(PLAYER_LIGHT) == sorted([
@@ -328,19 +328,48 @@ def test_player_functions_drive_their_lanes():
     assert _steps("miss_pl") == [(hit_hue, 0), (hit, _cc(0.3))]
 
 
+GAIN_FUNCTIONS = {"gain_20": 25, "gain_60": 76, "gain_100": 127}
+
+
 def test_every_function_writes_only_its_own_surfaces_lanes():
     """Over the whole table, so every Function added later is covered: a
     `_dt` step's cc is a lane on the Dev Tower, a `_pl` step's a lane on the
-    player, and no Function writes the gain lane, which tilt owns."""
+    player, and no Function writes the gain lane but the three tilt-level
+    Functions, which write it and nothing else."""
     def sources(manifest):
         return {int(lane["source"].removeprefix("cc:"))
                 for i in manifest["instruments"] for lane in i["lanes"]}
 
     surfaces = {"_dt": sources(DEVTOWER_LIGHT), "_pl": sources(PLAYER_LIGHT)}
     for fn in _bit().function_table.functions.values():
+        if fn.name in GAIN_FUNCTIONS:
+            assert [step.cue[2] for step in fn.script] == [GAIN_CC], fn.name
+            continue
         suffix = fn.name[-3:]
         assert suffix in surfaces, fn.name
         for step in fn.script:
             cc = step.cue[2]
             assert cc in surfaces[suffix], (fn.name, cc)
             assert cc != GAIN_CC, fn.name
+
+
+def test_the_tilt_levels_fire_as_functions_on_either_device():
+    """Spec section 5: the tilt level is a Function. Each writes the 7-bit
+    gain round(level * 127) gives, on the gain lane both devices carry."""
+    table = _bit().function_table.functions
+    assert {n for n in table if n.startswith("gain_")} == set(GAIN_FUNCTIONS)
+    for name, value in GAIN_FUNCTIONS.items():
+        assert _steps(name) == [(GAIN_CC, value)]
+        assert table[name].target is FunctionTarget.DEVICE
+    from bits.metronome.rounds import tilt_level
+    assert [round(tilt_level(a) * 127) for a in (0, 40, 80)] == [25, 76, 127]
+    for manifest in (PLAYER_LIGHT, DEVTOWER_LIGHT):
+        assert any(lane == {"source": f"cc:{GAIN_CC}", "dest": "gain"}
+                   for i in manifest["instruments"] for lane in i["lanes"])
+
+
+def test_no_dev_tower_lane_is_outside_cc_32_to_56():
+    for i in DEVTOWER_LIGHT["instruments"]:
+        for lane in i["lanes"]:
+            cc = int(lane["source"].removeprefix("cc:"))
+            assert cc == GAIN_CC or 32 <= cc <= 56, (i, lane)

@@ -4,8 +4,12 @@ instance driven by cc lanes, and every effect a declared Function.
 Two surfaces. The player's Tuneshroom: its role declares no Role.zones, so
 DeviceLinkAgent builds its DeviceBridge with no capability of its own and
 the bridge falls back to luxaeterna's shroom_capability() (12 px: `ring`
-pixels 0 to 7, `stem` 8 to 11, `primary` all twelve). And the Dev Tower (196 px, DEVTOWER_ZONES: the 100-pixel `bar` then four
-24-pixel responders, the whole Tower `primary`).
+pixels 0 to 7, `stem` 8 to 11, `primary` all twelve). And the Dev Tower
+(196 px, DEVTOWER_ZONES: the 100-pixel `bar` then four 24-pixel
+responders, the whole Tower `primary`). Lux Aeterna refuses zones that
+overlap (other than `primary`), so no zone spans the four responders: the
+swing reward's chase runs round `primary` in eight runs, four up the bar
+and four within two pixels of the responders.
 
 Lane numbers. Each trigger, hue, white, fraction, density, rate and level
 lane has its own cc, unique on its device: the player's lanes are cc 21 to
@@ -13,7 +17,10 @@ lane has its own cc, unique on its device: the player's lanes are cc 21 to
 surface lands on no lane. GAIN_CC (cc 20) is the one exception: it is the
 `gain` lane of every flash, fill, sweep, sparkle and chase on both devices
 (bar the Tower's verdict flash and responders), so one cc scales a whole
-surface (Lux Aeterna keeps every instrument's route for the same cc). Every
+surface (Lux Aeterna keeps every instrument's route for the same cc). The
+Bit's tilt handler and grid walk write it as LightCues; the only Functions
+that write it are gain_20, gain_60 and gain_100, which write nothing else,
+so an operator can fire a tilt level by hand on either device. Every
 number stays clear of what the device path already uses: cc 7 (volume), cc
 11 (Control's breath), cc 64 (sustain) and cc 74 (the lobby's hue).
 
@@ -84,6 +91,13 @@ DT_CHASE_TRIG = 54
 DT_CHASE_HUE = 55
 DT_RAINBOW_LEVEL = 56
 
+# The swing reward's chase round the whole Tower: eight runs of 24 or 25
+# px (four up the bar, four within two pixels of the responders), at
+# CHASE_RATE steps per second with no rate lane, so once round a second:
+# one and a half times in two beats at 80 BPM.
+CHASE_SEGMENTS = 8
+CHASE_RATE = 8.0
+
 # Each sparkle its own seed, so the two surfaces never twinkle alike.
 PL_SPARKLE_SEED = 1
 DT_SPARKLE_SEED = 2
@@ -142,7 +156,8 @@ DEVTOWER_LIGHT: dict = {"instruments": [
     _inst("sparkle", "primary", {"seed": DT_SPARKLE_SEED},
           {"density": DT_SPARKLE_DENSITY, "hue": DT_SPARKLE_HUE,
            "white": DT_SPARKLE_WHITE}),                             # sparkle
-    _inst("chase", "bar", {"segments": 4},
+    _inst("chase", "primary", {"segments": CHASE_SEGMENTS,
+                               "rate": CHASE_RATE},
           {"trigger": DT_CHASE_TRIG, "hue": DT_CHASE_HUE}),         # chase
     _inst("rainbow", "primary", {"level": 0.0},
           {"level": DT_RAINBOW_LEVEL}, gain=False),                 # rainbow
@@ -204,6 +219,20 @@ def _functions():
                   f"plays a dim {effect} on the shroom",
                   _set(hue_cc, HUE[gesture]), _set(trig_cc, QUIET))
     yield from _ending_functions()
+    yield from _gain_functions()
+
+
+# Each tilt level the Bit can send, as a Function an operator can fire on
+# either device (both carry the gain lane on GAIN_CC). The Bit itself never
+# fires them: its tilt handler and grid walk send the gain as LightCues.
+GAIN_LEVELS = (("gain_20", 0.2), ("gain_60", 0.6), ("gain_100", 1.0))
+
+
+def _gain_functions():
+    for name, level in GAIN_LEVELS:
+        yield _fn(name, f"Either device: the tilt gain at {level:.0%} "
+                  f"(cc {GAIN_CC} = {cc_value(level)}) on every gained effect",
+                  _set(GAIN_CC, level))
 
 
 # -- the round endings ---------------------------------------------------------
@@ -236,17 +265,19 @@ def _ending_dt(key: str, n: int) -> tuple[str, list[ScriptStep]]:
         return ("white sparkle over the whole Tower and a full white flash"
                 if n == 1 else "a full white flash"), steps
     if key == "swing":
-        k = n - 1
         trig, hue = ((DT_SWEEP_UP_TRIG, DT_SWEEP_UP_HUE) if n % 2
                      else (DT_SWEEP_DOWN_TRIG, DT_SWEEP_DOWN_HUE))
         steps = [_set(hue, HUE["swing"]), _set(trig, FULL)]
-        if k > 0:
-            steps.append(_set(DT_RESP_TRIG[k - 1], 0.0))
-        steps += [_set(DT_RESP_HUE[k], HUE["swing"]),
-                  _set(DT_RESP_TRIG[k], FULL)]
-        return (f"a yellow band sweeps {'up' if n % 2 else 'down'} the bar "
-                f"and responder {n} holds yellow"
-                + (f", responder {n - 1} let go" if k > 0 else "")), steps
+        what = f"a yellow band sweeps {'up' if n % 2 else 'down'} the bar"
+        if n == 1:
+            # The chase starts once and runs until end_stop_dt stops it.
+            steps += [_set(DT_CHASE_HUE, HUE["swing"]),
+                      _set(DT_CHASE_TRIG, FULL)]
+            what += (" and a yellow chase starts round the Tower, up the bar "
+                     "and round the responders")
+        else:
+            what += ", the yellow chase still running"
+        return what, steps
     if key == "squeeze":
         fraction = BARFILL_STEPS[n - 1]
         steps = [_set(DT_BARFILL_HUE, HUE["squeeze"]),
