@@ -212,7 +212,7 @@ def test_the_ladder_climbs_by_twenty_and_caps_at_140():
     rounds = bit.result()["rounds"]
     assert [r["bpm"] for r in rounds] == [80, 100, 120, 140, 140, 140, 120, 100]
     assert rounds[0] == {"hits": 4, "gestures": ["tap"] * 4, "bpm": 80}
-    assert bit.result()["final_bpm"] == 80
+    assert bit.result()["final_bpm"] == 100           # the last round played
 
 
 def test_close_round_records_the_ending():

@@ -1,6 +1,9 @@
 """Shared helpers for the MetronomeBit 2.0.0 tests: build the Bit from the
-registry, seat its devices, press Start and tick fires() as the engine does."""
+registry, seat its devices, press Start, tick fires() as the engine does and
+send the player's gestures as Control does."""
 
+from bits.metronome.metronome_bit import ANSWER_OFF, round_start
+from control.beat_judge import JUDGE_DELAY_S
 from control.bit_registry import BitRegistry
 from control.cues import FireFunction
 
@@ -10,6 +13,8 @@ START_AT = 10.0                 # when the tests press Start
 BEAT0 = START_AT + 0.5          # grid beat 0, half a second after Start
 DEVTOWER = "devtower1"
 PLAYER = "ie1"
+BEAT_S0 = 0.75                  # one beat at the starting 80 BPM
+HORIZON = 0.060                 # the cue horizon the judging tests run with
 
 
 def build():
@@ -19,9 +24,11 @@ def build():
     return reg.bit_class(NAME)(reg.resolve_config(NAME, {}))
 
 
-def joined(devtower=True, player=True):
-    """A built Bit with devtower1 and ie1 seated (either can be left out)."""
+def joined(devtower=True, player=True, horizon=0.0):
+    """A built Bit with devtower1 and ie1 seated (either can be left out),
+    its cue horizon `horizon`."""
     bit = build()
+    bit.cue_horizon = horizon
     if devtower:
         bit.on_join(DEVTOWER, "devtower")
     if player:
@@ -61,3 +68,63 @@ def tick(bit, beats, start_beat=0.0):
 def fired(cues):
     """The FireFunctions among `cues`, as (name, dev, at)."""
     return [(c.name, c.dev, c.at) for c in cues if isinstance(c, FireFunction)]
+
+
+# -- judging ------------------------------------------------------------------
+
+def beat80(b):
+    """Grid beat b's time while the tempo is still the starting 80 BPM."""
+    return BEAT0 + b * BEAT_S0
+
+
+def names(cues):
+    """The FireFunctions among `cues`, as a set of (name, dev)."""
+    return {(n, d) for n, d, _ in fired(cues)}
+
+
+def count(cues, name):
+    """How many FireFunctions named `name` are among `cues`."""
+    return sum(1 for n, _, _ in fired(cues) if n == name)
+
+
+def run_until(bit, t):
+    """Tick fires() every TICK from the last tick (or Start) up to and
+    including `t`; everything returned, in order."""
+    at = max(bit._now, START_AT) + TICK
+    out = []
+    while at < t:
+        out += bit.fires(at)
+        at += TICK
+    return out + bit.fires(t)
+
+
+def at_answer(horizon=HORIZON, **seats):
+    """started(**seats) with cue horizon `horizon`, ticked to half a beat
+    before round 0's answer measure."""
+    bit = joined(horizon=horizon, **seats)
+    assert isinstance(press_start(bit), list)
+    run_until(bit, beat80(round_start(0) + ANSWER_OFF - 0.5))
+    return bit
+
+
+def gesture(bit, verb, moment, dev=PLAYER):
+    """`dev`'s `verb` made at `moment`, as Control hands it to the Bit: at
+    the moment plus the Bit's cue horizon."""
+    return bit.verb_handlers()[verb](dev, [dev], moment + bit.cue_horizon)
+
+
+def answer_time(bit, r, k):
+    """Round r's answer beat k (0 to 3) as judged: its grid time plus the
+    judge delay. Round r's first downbeat must have been walked."""
+    return time_of(bit, round_start(r) + ANSWER_OFF + k) + JUDGE_DELAY_S
+
+
+def play_round(bit, r, verbs):
+    """Tick to round r's first downbeat, then make verbs[k] dead on answer
+    beat k (None leaves beat k silent); the handlers' cues, in order."""
+    run_until(bit, time_of(bit, round_start(r)))
+    out = []
+    for k, verb in enumerate(verbs):
+        if verb is not None:
+            out += gesture(bit, verb, answer_time(bit, r, k))
+    return out

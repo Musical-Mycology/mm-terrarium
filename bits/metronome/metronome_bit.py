@@ -25,15 +25,31 @@ stalled tick, however late, emits every beat once and in grid order, and
 set_bpm never lands behind a track's cursor. Every light is stamped with its
 own beat's time plus the calibrated light delay.
 
-Judging, endings and tilt come later
+Judging. The seated player's tap, swing or squeeze is judged at its own
+moment, `at - cue_horizon` (Control has already put the device's sensed_at
+stamp, or its own clock for an unsynced -1 stamp, into `at`), against the
+open round's four answer beats with control.beat_judge: slot k is half a
+beat either side of answer beat k's delayed time. The first gesture in a
+slot is its verdict, a hit or a miss, lit at the handler's `at`; anything
+else (another slot's second gesture, outside the four slots, before Start,
+after the end) plays the shroom's idle effect. A slot nobody answered is
+closed as a miss by the walk once its slot_close time is a horizon behind
+`at`, stamped at that time. The walk takes slot closes and grid beats in
+the order a 44 Hz tick would, so a stall gives the same cues. A round closes
+once all four slots have a verdict, long before its next downbeat; that
+downbeat closes any slot still open anyway, so set_bpm always has a tempo.
+
+Endings and tilt come later
 (docs/superpowers/specs/2026-12-02-metronome-lux-test-bit-design.md).
 """
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
+from control.beat_judge import beat_error, is_hit, slot_close, slot_index
 from control.bit import MEAN_TAP_DELAY_S, Bit
 from control.cues import ROOM, FireFunction, MusicCue
 from control.functions import FunctionTable
@@ -110,6 +126,11 @@ def beat_light(beat: int) -> str | None:
     return None
 
 
+GESTURES = ("tap", "swing", "squeeze")
+SLOTS = BEATS_PER_MEASURE       # answer slots per round, one per answer beat
+ERRORS_KEPT = 8                 # status()'s errors_ms, the latest signed errors
+
+
 # The Function each beat light fires: with a Dev Tower seated, then without.
 _DT_LIGHT = {"beat": "beat_dt", "pulse": "barpulse_dt"}
 _PL_LIGHT = {"beat": "beat_pl", "pulse": "pulse_pl"}
@@ -136,6 +157,11 @@ class MetronomeBit(Bit):
         self._bpms: list[int] = [START_BPM]     # round r's tempo at index r
         self._rounds: list[dict] = []           # each closed round's result
         self._endings: list[str | None] = []    # each closed round's ending
+        # Judging: round r's four answer slots at index r, each its Verdict
+        # or None while open; and the latest signed timing errors in ms.
+        self._slots: list[list[Verdict | None]] = [
+            [None] * SLOTS for _ in range(ROUNDS)]
+        self._errors_ms: list[float] = []
 
     # -- declarations -----------------------------------------------------
 
@@ -207,15 +233,132 @@ class MetronomeBit(Bit):
             state = "done" if phase == "done" else "playing"
         else:
             phase, r, state = "idle", 0, "waiting"
+        verdicts = ["-" if v is None else "hit" if v[0] else "miss"
+                    for v in self._slots[r]]
         return {"state": state, "round": r + 1, "phase": phase,
                 "bpm": self._bpms[min(r, len(self._bpms) - 1)],
-                # No judging yet (Task 6), no tilt yet (Task 8): at rest.
-                "verdicts": ["-"] * 4, "tilt": 0, "level": 1.0,
-                "errors_ms": []}
+                # No tilt yet (Task 8): at rest.
+                "verdicts": verdicts, "tilt": 0, "level": 1.0,
+                "errors_ms": list(self._errors_ms)}
 
     def result(self) -> dict:
+        """Each closed round's hits, gestures and tempo; final_bpm is the
+        tempo of the last round played (START_BPM before any closes)."""
         return {"rounds": [dict(r) for r in self._rounds],
-                "final_bpm": self._bpms[-1]}
+                "final_bpm": (self._rounds[-1]["bpm"] if self._rounds
+                              else START_BPM)}
+
+    # -- the player's gestures ----------------------------------------------
+
+    def verb_handlers(self) -> dict:
+        handlers = {g: (lambda dev, args, at, g=g: self._on_gesture(g, dev, at))
+                    for g in GESTURES}
+        handlers["tilt"] = self._on_tilt
+        return handlers
+
+    def _on_tilt(self, dev: str, args: list, at) -> list:
+        """Accepted and ignored until tilt is built (Task 8)."""
+        return []
+
+    def _on_gesture(self, gesture: str, dev: str, at) -> list:
+        """The seated player's gesture: judged in the open slot its moment
+        falls in, else the shroom's idle effect. `args` is never read: the
+        moment is `at - cue_horizon`, Control having resolved the device's
+        stamp. Anyone else's gesture, or one with no usable `at`, is []."""
+        if self.player is None or dev != self.player:
+            return []
+        try:
+            at = float(at)
+        except (TypeError, ValueError):
+            return []
+        if not math.isfinite(at):
+            return []
+        moment = at - self.cue_horizon
+        slot = self._open_slot(moment)
+        if slot is None:
+            return [FireFunction(f"idle_{gesture}_pl", dev, at)]
+        r, k, beat_time, beat_s = slot
+        error = beat_error(moment, beat_time, beat_s)
+        hit = is_hit(error)
+        self._slots[r][k] = (hit, gesture)
+        self._errors_ms = (self._errors_ms
+                           + [round(error * beat_s * 1000.0, 1)])[-ERRORS_KEPT:]
+        out = self._verdict_fires(k, hit, gesture, at)
+        self._close_if_judged(r)
+        return out
+
+    def _answer_grid(self, r: int) -> tuple[float, float]:
+        """Round r's first answer beat's time and its beat length, read from
+        the grid (round r's tempo must be in place)."""
+        a = round_start(r) + ANSWER_OFF
+        first = self._seq.time_at(a)
+        return first, self._seq.time_at(a + 1) - first
+
+    def _answer_beat(self, r: int, k: int) -> float:
+        """Round r's answer beat k's time on the grid."""
+        return self._seq.time_at(round_start(r) + ANSWER_OFF + k)
+
+    def _round_in_place(self, r: int) -> bool:
+        """Round r is open and the walk has passed its first downbeat, so its
+        tempo, and so its answer beats' times, are settled."""
+        return (self._started and r == len(self._rounds) < ROUNDS
+                and self._next_beat > round_start(r))
+
+    def _open_slot(self, moment: float):
+        """(round, slot, that beat's time, beat length) for an open slot of
+        the open round that `moment` falls in, else None."""
+        r = len(self._rounds)
+        if not self._round_in_place(r):
+            return None
+        first, beat_s = self._answer_grid(r)
+        k = slot_index(moment, first, beat_s)
+        if not 0 <= k < SLOTS or self._slots[r][k] is not None:
+            return None
+        return r, k, self._answer_beat(r, k), beat_s
+
+    def _verdict_fires(self, k: int, hit: bool, gesture: str | None,
+                       at: float) -> list:
+        """What answer slot k's verdict lights, at `at`: the whole Dev Tower
+        and responder k+1 green or red, if a Dev Tower is seated; and, for a
+        judged gesture, the shroom's own effect on a hit or a dim red miss."""
+        word = "hit" if hit else "miss"
+        out: list = []
+        if self.devtower is not None:
+            out += [FireFunction(f"{word}_dt", self.devtower, at),
+                    FireFunction(f"resp{k + 1}_{word}_dt", self.devtower, at)]
+        if gesture is not None and self.player is not None:
+            out.append(FireFunction(f"{gesture}_pl" if hit else "miss_pl",
+                                    self.player, at))
+        return out
+
+    def _close_if_judged(self, r: int) -> None:
+        """Close round r once all four slots have their verdict."""
+        slots = self._slots[r]
+        if all(v is not None for v in slots):
+            self._close_round(r, slots)
+
+    def _close_due(self, limit: float, through: int = ROUNDS - 1) -> list:
+        """Close, as silent misses, the open slots whose close time (a
+        horizon after slot_close, in the `at` frame) is at or before
+        `limit`, in order, rounds up to `through` only; each round closes as
+        its fourth slot does. A slot is closed here or by a gesture, never
+        both: either way it stops being None."""
+        out: list = []
+        while True:
+            r = len(self._rounds)
+            if r > through or not self._round_in_place(r):
+                return out
+            _, beat_s = self._answer_grid(r)
+            for k, verdict in enumerate(self._slots[r]):
+                if verdict is not None:
+                    continue
+                due = (slot_close(self._answer_beat(r, k), beat_s)
+                       + self.cue_horizon)
+                if due > limit:
+                    return out
+                self._slots[r][k] = (False, None)
+                out += self._verdict_fires(k, False, None, due)
+            self._close_if_judged(r)
 
     # -- the grid ---------------------------------------------------------
 
@@ -231,14 +374,11 @@ class MetronomeBit(Bit):
 
     def _close_round(self, r: int, verdicts: list[Verdict]) -> None:
         """Record round r's result, its ending and the next round's tempo.
-        A round closes once, in order; a second close is ignored."""
-        if not 0 <= r < ROUNDS:
-            raise ValueError(f"no round {r}")
-        if r < len(self._rounds):
+        A round closes once, in order: a second close, a round out of
+        range or one ahead of the open round is ignored, never raised into
+        the tick loop or a verb handler."""
+        if r != len(self._rounds) or not 0 <= r < ROUNDS:
             return
-        if r != len(self._rounds):
-            raise ValueError(f"round {r} closed before round "
-                             f"{len(self._rounds)}")
         verdicts = list(verdicts)[:4]
         bpm = self._bpms[r]
         self._rounds.append({"hits": sum(1 for hit, _ in verdicts if hit),
@@ -246,10 +386,6 @@ class MetronomeBit(Bit):
                              "bpm": bpm})
         self._endings.append(ending_for(verdicts))
         self._bpms.append(next_bpm(bpm, verdicts))
-
-    def _close_silent(self, r: int) -> None:
-        """Close round r, if still open, as four silent misses."""
-        self._close_round(r, [(False, None)] * 4)
 
     # -- the tick ---------------------------------------------------------
 
@@ -263,9 +399,11 @@ class MetronomeBit(Bit):
 
     def _walk(self, at: float) -> list:
         """Emit every whole grid beat the look-ahead reaches by `at`, once
-        and in order: the music advanced to exactly that beat, then the
-        beat's own work (_beat). Then the music up to the look-ahead, any
-        round whose answer measure has passed closed, and the end noted."""
+        and in order: the silent slots due before the beat would be emitted
+        closed first, the music advanced to exactly that beat, then the
+        beat's own work (_beat). Then the slots due by `at` closed, the music
+        up to the look-ahead, and the end noted. Slot closes and beats come
+        out in the order a 44 Hz tick would give them."""
         self._now = max(self._now, at)
         seq = self._seq
         out: list = []
@@ -274,26 +412,15 @@ class MetronomeBit(Bit):
             t = seq.time_at(b)
             if t >= at + seq.lookahead:
                 break
+            out += self._close_due(min(at, t - seq.lookahead))
             out += seq.advance(t - seq.lookahead)   # up to beat b, exclusive
             self._next_beat += 1
             out += self._beat(b)
+        out += self._close_due(at)
         out += seq.advance(at)
-        self._close_passed(at)
         if at >= seq.time_at(DONE_BEAT):
             self._done = True
         return out
-
-    def _close_passed(self, at: float) -> None:
-        """Until Task 6 judges, close as silent any round whose tempo is in
-        place and whose answer measure has passed in real time."""
-        while True:
-            r = len(self._rounds)
-            if r >= ROUNDS or self._next_beat <= round_start(r):
-                return
-            end = self._seq.time_at(round_start(r) + ENDING_OFF)
-            if end > at - self.cue_horizon:
-                return
-            self._close_silent(r)
 
     def _beat(self, b: int) -> list:
         """Whole grid beat b's work, the music already advanced to it: a
@@ -306,15 +433,16 @@ class MetronomeBit(Bit):
         if b == 0:
             out += seq.enable("drums", when) + seq.enable("bass", when)
         elif b == END_BEAT:
-            self._close_silent(ROUNDS - 1)
+            out += self._close_due(math.inf)        # a backstop: closed by now
             for name, _ in TRACKS:
                 out += seq.disable(name, when)
         elif r > 0 and b == round_start(r):
             # A later round's first downbeat: the round before it closes now if
-            # nothing closed it, so its tempo is known; set_bpm goes before
-            # any track enters at this beat.
-            self._close_silent(r - 1)
-            seq.set_bpm(self._bpms[r], b)
+            # nothing closed it (a backstop: its fourth slot closed half a
+            # measure ago), so its tempo is known; set_bpm goes before any
+            # track enters at this beat.
+            out += self._close_due(math.inf, through=r - 1)
+            seq.set_bpm(self._bpms[min(r, len(self._bpms) - 1)], b)
             out += seq.disable("drums_half", when) + seq.enable("drums", when)
         elif b == round_start(r) + ENDING_OFF:
             out += seq.disable("drums", when) + seq.enable("drums_half", when)
