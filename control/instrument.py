@@ -201,32 +201,10 @@ def fixture_ambient(fixture) -> tuple[dict, dict]:
     return copy.deepcopy(dict(inst.light_manifest)), copy.deepcopy(dict(inst.ugen_manifest))
 
 
-# Values are the mm-tuneshroom native TapDetector's current constants
-# (lib/sensors/tap_detector.dart: thresholdG=2.0, debounceDuration=200ms,
-# doubleTapWindow=400ms), carried here so the server owns them (Spec 3
-# section 6). The browser sensors.js detector mirrors the same heuristic
-# but compares a gravity-deviation magnitude rather than a raw peak, so the
-# two client detectors disagree by ~3x on what counts as a spike; real
-# values come from capture/ traces via tools/trace_stats.py -- a later tool
-# pass, not this slice. Shake has no dedicated native detector -- it reuses
-# the same TapDetector-derived peak_g/window_ms (www/sensors.js documents
-# itself as "mirrors the native TapDetector heuristic"), with no
-# double-tap concept.
-# MetronomeBit's device-content constants, duplicated here (not imported)
-# per the instrument/bit split redirect: bits/ are not being migrated, so
-# bits/metronome/metronome_bit.py keeps its own copies untouched and this
-# module carries the values TUNESHROOM's scripted functions need. Real
-# values copied verbatim from bits/metronome/metronome_bit.py.
-RED_CC = 0
-GREEN_CC = 42
-LEVEL_BASE = 60
-LEVEL_PULSE = 110
-
-
 def _fireworks_script():
-    """12 flashes over ~1.4 s, seeded so every build is identical.
-
-    Verbatim copy of bits/metronome/metronome_bit.py's _fireworks_script."""
+    """12 flashes over ~1.4 s, seeded so every build is identical. Carried
+    over from MetronomeBit 1.0.0, which no longer exists; solo's shake
+    binding still fires it."""
     rng = random.Random(2026)
     steps = []
     for i in range(12):
@@ -238,6 +216,17 @@ def _fireworks_script():
     return tuple(steps)
 
 
+# Values are the mm-tuneshroom native TapDetector's current constants
+# (lib/sensors/tap_detector.dart: thresholdG=2.0, debounceDuration=200ms,
+# doubleTapWindow=400ms), carried here so the server owns them (Spec 3
+# section 6). The browser sensors.js detector mirrors the same heuristic
+# but compares a gravity-deviation magnitude rather than a raw peak, so the
+# two client detectors disagree by ~3x on what counts as a spike; real
+# values come from capture/ traces via tools/trace_stats.py -- a later tool
+# pass, not this slice. Shake has no dedicated native detector -- it reuses
+# the same TapDetector-derived peak_g/window_ms (www/sensors.js documents
+# itself as "mirrors the native TapDetector heuristic"), with no
+# double-tap concept.
 TUNESHROOM = Instrument(
     name="tuneshroom",
     description="Handheld 12-LED Tuneshroom (8-ring + 4-stem)",
@@ -261,19 +250,6 @@ TUNESHROOM = Instrument(
         Function(name="fireworks_player", kind=FunctionKind.SCRIPTED,
                  description="Celebratory flashes on the player who nailed it",
                  script=_fireworks_script()),
-        Function(name="fail_player", kind=FunctionKind.SCRIPTED,
-                 description="Player's light goes red and dark on a miss",
-                 script=(ScriptStep(0.0, (TARGET, 0xB0, 74, RED_CC)),
-                         ScriptStep(1.0, (TARGET, 0xB0, 11, 0)))),
-        Function(name="metro_pulse_player", kind=FunctionKind.SCRIPTED,
-                 description="A non-failed player's every-beat level "
-                             "pulse-then-decay",
-                 script=(ScriptStep(0.0, (TARGET, 0xB0, 11, LEVEL_PULSE)),
-                         ScriptStep(0.15, (TARGET, 0xB0, 11, LEVEL_BASE)))),
-        Function(name="metro_recovery", kind=FunctionKind.SCRIPTED,
-                 description="A failed player's green flash and level reset",
-                 script=(ScriptStep(0.0, (TARGET, 0xB0, 74, GREEN_CC)),
-                         ScriptStep(0.0, (TARGET, 0xB0, 11, LEVEL_BASE)))),
     ),
     event_triggers=(
         EventTrigger(

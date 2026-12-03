@@ -137,7 +137,7 @@ SWEEP_RESUME_SECONDS = 5.0
 def wants_verb(config: dict | None, verb: str) -> bool:
     """Whether the granted role wants this synthetic gesture. The role blob
     carries the Bit's `uses` list (control/role_config.py); a role that
-    declares one gets only what it lists -- MetronomeBit's player lists
+    declares one gets only what it lists: MetronomeBit 1.0.0's player listed
     `tap` alone, and driving it with tilts earned an `unknown verb 'tilt'`
     error on every run. A role that declares nothing keeps the legacy
     tilt sweep, so hand-built Bits are unchanged."""
@@ -638,9 +638,10 @@ def main() -> None:
 
     from harness.beat_tapper import BeatTapper
 
-    # The synthetic player for a call-and-response role (MetronomeBit):
-    # taps on the answer beats it sees in its own light. Armed only once
-    # the granted role's `uses` says `tap` (see the tick loop below).
+    # The synthetic player: taps on the beats it sees pulse in its own
+    # light (built for MetronomeBit 1.0.0's every-beat pulse; see
+    # harness/beat_tapper.py). Armed only once the granted role's `uses`
+    # says `tap` (see the tick loop below), whatever the Bit.
     tapper = BeatTapper()
 
     def _on_frame(frame: bytes, now) -> None:

@@ -1043,7 +1043,7 @@ class _CompletingControlPopen(ScriptedPopen):
 
 
 def test_a_self_completed_bit_ends_the_hold_as_success(tmp_path):
-    """A Bit that signals done (MetronomeBit after its 4th judgment) makes
+    """A Bit that signals done (MetronomeBit after its eighth round) makes
     terrarium_boot print CONTROL_BIT_COMPLETED and exit 0. That is the run
     ending on its own, not a crash -- observed live 2026-08-21 (runs/
     20260821-094252), where a fully successful interactive run exited 1."""

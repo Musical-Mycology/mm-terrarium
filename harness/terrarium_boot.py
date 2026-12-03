@@ -53,8 +53,8 @@ def configure_logging(level: int = logging.INFO, stream=None) -> logging.Handler
     before 2026-09-08, so every logger.warning in control/engine.py and
     devicelink/agent.py (refused gesture stamps, ROOM cues with no Room
     bound, dropped frames) was silently discarded in a live run. INFO is
-    quiet here: three info sites exist in the runtime path, plus
-    MetronomeBit's per-tap judgment lines, which are the point.
+    quiet here: a few info sites exist in the runtime path, and a Bit's own
+    INFO lines (a judged gesture, say) are the point.
 
     Idempotent: a second call returns the handler the first installed,
     so tests that call main() do not stack handlers."""

@@ -484,7 +484,7 @@ def run(cfg: StackConfig, *, popen=subprocess.Popen, clock=time.monotonic,
             name, code = dead
             # A control child that exits ZERO after announcing the Bit
             # completed is the run ending on its own (a self-completing
-            # Bit like MetronomeBit), not a crash. wait_for rather than
+            # Bit like MetronomeBit or SoloTestBit), not a crash. wait_for rather than
             # seen(): _hold notices the exit the instant it happens, which
             # can be before the tee thread has drained the final lines.
             if (name == "control" and code == 0

@@ -112,31 +112,3 @@ script = [
 { offset = 10.0, midi = [176, 21, 0] },
 { offset = 10.0, midi = [176, 11, 60] },
 ]
-
-[[functions]]
-name = "metro_downbeat"
-kind = "scripted"
-description = "Hard click plus the green cc:74 flash on the downbeat"
-script = [
-{ offset = 0.0, midi = [144, 76, 120] },
-{ offset = 0.0, midi = [176, 74, 42] },
-{ offset = 0.1, midi = [128, 76, 0] },
-]
-
-[[functions]]
-name = "metro_click"
-kind = "scripted"
-description = "Soft click on a cycle's call beats 1-3"
-script = [
-{ offset = 0.0, midi = [144, 76, 65] },
-{ offset = 0.1, midi = [128, 76, 0] },
-]
-
-[[functions]]
-name = "metro_pulse_room"
-kind = "scripted"
-description = "Room's every-beat level pulse-then-decay"
-script = [
-{ offset = 0.0, midi = [176, 11, 110] },
-{ offset = 0.15, midi = [176, 11, 60] },
-]

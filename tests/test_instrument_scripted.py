@@ -80,8 +80,7 @@ def test_tuneshroom_declares_its_scripted_vocabulary():
     from control.functions import FunctionKind
     names = {fn.name for fn in TUNESHROOM.functions
              if fn.kind is FunctionKind.SCRIPTED}
-    assert names == {"play_aurora", "win", "fireworks_player",
-                     "fail_player", "metro_pulse_player", "metro_recovery"}
+    assert names == {"play_aurora", "win", "fireworks_player"}
     validate_instrument(TUNESHROOM)   # v1 rules hold
 
 

@@ -1,7 +1,7 @@
+# MetronomeBit 2.0.0 on the MIDITEST Room with one simulated Tuneshroom
+# (ie1, the player). The Bit has no [bit.overrides] to set: its tempo
+# ladder and round shape are fixed in bits/metronome/rounds.py.
 [run]
 bit = "MetronomeBit"
-room_type = "DEMO"
-devices = 2
-
-[bit.overrides.rhythm]
-bpm = 80
+room_type = "MIDITEST"
+devices = 1
