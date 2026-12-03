@@ -173,6 +173,9 @@ def _functions():
               "pulse on an answer beat", _set(DT_BARPULSE_TRIG, DIM))
     yield _fn("pulse_pl", "Player: a dim white pulse on the shroom, for the "
               "beat when no Dev Tower is connected", _set(PL_PULSE_TRIG, DIM))
+    yield _fn("beat_pl", "Player: a full white pulse on the shroom, for a "
+              "presentation beat when no Dev Tower is connected",
+              _set(PL_PULSE_TRIG, FULL))
     for verdict, colour in (("hit", "green"), ("miss", "red")):
         yield _fn(f"{verdict}_dt", f"Dev Tower: the whole Tower flashes "
                   f"{colour} for a {verdict}",

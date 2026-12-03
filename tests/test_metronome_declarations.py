@@ -271,7 +271,7 @@ def test_function_table_has_the_base_effects_and_validates():
     bit = _bit()
     table = bit.function_table
     names = set(table.functions)
-    assert {"beat_dt", "barpulse_dt", "pulse_pl", "hit_dt", "miss_dt", "resp_clear_dt",
+    assert {"beat_dt", "barpulse_dt", "pulse_pl", "beat_pl", "hit_dt", "miss_dt", "resp_clear_dt",
             "tap_pl", "swing_pl", "squeeze_pl", "miss_pl",
             "idle_tap_pl", "idle_swing_pl", "idle_squeeze_pl"} <= names
     assert {f"resp{k}_{v}_dt" for k in range(1, 5) for v in ("hit", "miss")} <= names
@@ -313,6 +313,8 @@ def test_player_functions_drive_their_lanes():
     p = PLAYER_LIGHT
     assert _steps("pulse_pl") == [
         (_lane(p, "primary", "flash", "trigger", decay=0.15), _cc(0.2))]
+    assert _steps("beat_pl") == [
+        (_lane(p, "primary", "flash", "trigger", decay=0.15), 127)]
     hit_hue = _lane(p, "primary", "flash", "hue", decay=0.3)
     hit = _lane(p, "primary", "flash", "trigger", decay=0.3)
     sweep_hue = _lane(p, "ring", "sweep", "hue")
