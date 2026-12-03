@@ -6,7 +6,7 @@ Metronome plan)."""
 import pytest
 
 from bits.metronome.lights import GAIN_CC
-from bits.metronome.metronome_bit import ENDING_OFF, END_BEAT, round_start
+from bits.metronome.metronome_bit import ENDING_OFF, END_BEAT, ROUNDS, round_start
 from control.bit import MEAN_TAP_DELAY_S
 from control.cues import LightCue, MusicCue
 from tests.metronome_helpers import (
@@ -248,3 +248,101 @@ def test_a_stall_gives_the_same_gain_and_master_cues_as_ticking():
     assert levels(stalled_cues) == levels(ticked_cues)
     assert [v for _, v, _ in gains(ticked_cues)] \
         == [127, 127, 76, 76] * 2 + [127, 127]
+
+
+# -- fix round 1: the phase edges -------------------------------------------
+
+def _ending_start(bit, r=0):
+    return time_of(bit, round_start(r) + ENDING_OFF)
+
+
+def test_a_tilt_in_the_answers_last_horizon_cannot_dim_the_ending():
+    bit = _at_answer(); _tilt(bit, 40.0)
+    b12 = _ending_start(bit)
+    run_until(bit, b12 - 0.03)
+    assert _tilt(bit, 0.0, moment=b12 - 0.02) == []
+    assert bit._seq._master == 1.0
+    ending = run_until(bit, _beat(19))
+    assert bit._seq._master == 1.0
+    assert gains(ending) == []
+    assert all(v == 100 for _, v, _ in _masters(ending))
+    assert _gain(_run_cues_between(bit, _beat(19), _beat(20) + 0.1)) == 25
+
+
+def test_a_tilt_anywhere_in_the_walks_look_ahead_cannot_dim_the_ending():
+    bit = _at_answer(); _tilt(bit, 40.0)
+    b12 = _ending_start(bit)
+    run_until(bit, b12 - 0.24)                  # the walk has sent beat 12
+    assert bit._next_beat > round_start(0) + ENDING_OFF
+    assert _tilt(bit, 0.0, moment=b12 - 0.2) == []
+    assert bit._seq._master == 1.0
+    assert bit.status()["level"] == pytest.approx(0.2)
+
+
+def test_a_tilt_before_the_walk_sends_the_ending_still_counts():
+    bit = _at_answer(); _tilt(bit, 40.0)
+    b12 = _ending_start(bit)
+    run_until(bit, b12 - 0.4)                   # beat 12 not sent yet
+    assert bit._next_beat <= round_start(0) + ENDING_OFF
+    assert _gain(_tilt(bit, 0.0, moment=b12 - 0.35)) == 25
+    assert _gain(run_until(bit, b12 + 0.1)) == 127
+    assert bit._seq._master == 1.0
+
+
+def test_a_tilt_late_in_the_ending_after_the_restore_is_sent_at_once():
+    bit = _at_answer(); _tilt(bit, 40.0)
+    rs1 = time_of(bit, round_start(1))
+    run_until(bit, rs1 - 0.1)                   # the walk has restored 76
+    assert bit._next_beat > round_start(1)
+    at = rs1 - 0.05 + HORIZON
+    out = _tilt(bit, 0.0, moment=rs1 - 0.05)
+    assert {(d, v) for d, v, _ in gains(out)} == {(PLAYER, 25), (DEVTOWER, 25)}
+    assert {w for _, _, w in gains(out)} == {at}        # later than rs1
+    masters = _masters(out)
+    assert masters and {w for _, _, w in masters} == {at}
+    assert bit._seq._master == pytest.approx(0.2)
+    assert _tilt(bit, 0.0, moment=rs1 - 0.04) == []     # now unchanged
+
+
+def test_a_late_ending_tilt_is_never_stamped_before_the_round_starts():
+    bit = joined(horizon=0.0)
+    bit.carried[MEAN_TAP_DELAY_S] = 0.040
+    press_start(bit)
+    run_until(bit, _beat(7.5)); _tilt(bit, 40.0)
+    rs1 = time_of(bit, round_start(1))
+    run_until(bit, rs1 - 0.2)
+    out = _tilt(bit, 0.0, moment=rs1 - 0.15)
+    assert [w for _, _, w in gains(out)] == [pytest.approx(rs1 + 0.040)] * 2
+    assert [w for _, _, w in _masters(out)] == [pytest.approx(rs1)] * 2
+
+
+def test_a_late_ending_tilt_before_the_restore_waits_for_it():
+    bit = _at_answer(); _tilt(bit, 40.0)
+    rs1 = time_of(bit, round_start(1))
+    run_until(bit, rs1 - 0.4)                   # restore not sent yet
+    assert _tilt(bit, 0.0, moment=rs1 - 0.35) == []
+    assert _gain(run_until(bit, rs1 + 0.1)) == 25
+
+
+def _to_last_round(bit):
+    """Tick the whole game up to round 8's answer measure."""
+    run_until(bit, time_of(bit, round_start(ROUNDS - 1) + 6))
+
+
+def test_the_last_round_has_the_same_answer_edge():
+    bit = _at_answer(); _tilt(bit, 40.0); _to_last_round(bit)
+    edge = time_of(bit, round_start(ROUNDS - 1) + ENDING_OFF)
+    run_until(bit, edge - 0.03)
+    assert _tilt(bit, 0.0, moment=edge - 0.02) == []
+    assert bit._seq._master == 1.0
+
+
+def test_a_late_tilt_in_the_last_ending_restores_nothing():
+    bit = _at_answer(); _tilt(bit, 40.0); _to_last_round(bit)
+    end = time_of(bit, END_BEAT)
+    run_until(bit, end - 0.1)                   # the walk has passed END_BEAT
+    assert bit._next_beat > END_BEAT
+    assert _tilt(bit, 0.0, moment=end - 0.05) == []
+    out = _tilt(bit, 0.0, moment=end + 0.1)     # after it: the gain only
+    assert {(d, v) for d, v, _ in gains(out)} == {(PLAYER, 25), (DEVTOWER, 25)}
+    assert not [c for c in out if isinstance(c, MusicCue)]

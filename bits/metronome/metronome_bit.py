@@ -63,7 +63,12 @@ sends nothing. In an ending a tilt sends nothing but is remembered: the
 walk sends gain 127 and master 1.0 at each ending's first beat and, at the
 next round's first beat, the level for the last angle received, each gain
 stamped with the beat plus the light delay and each master with the beat,
-so a stall gives the same cues as ticking. Before Start and after the last
+so a stall gives the same cues as ticking. At the edges the walk's progress
+counts as well as the moment: a tilt still in the answer once the walk has
+sent the ending counts as the ending's, so it can never dim it; and a tilt
+in an ending once the walk has sent the next round's restore is sent at
+once, never stamped before that restore (the last round has none). Before
+Start and after the last
 ending (no music to scale) a tilt sets the light gain only; Start sets the
 master to the level tilted before it, so the music comes in at it.
 """
@@ -315,7 +320,9 @@ class MetronomeBit(Bit):
         cue_horizon`: remembered, then in the count-in, presentation or
         answer phase the gain on both devices and the music's master, at
         `at`; before Start or after the last ending the gain only; in an
-        ending nothing (the walk restores it at the next round). [] when
+        ending, or in the answer once the walk has sent the ending, nothing
+        (the walk restores it at the next round, or _late_restore if that
+        restore has gone already). [] when
         the 7-bit gain is unchanged from the last one sent. Anyone else's
         tilt, a missing or non-numeric angle, or an unusable `at` is []
         and changes nothing; an out-of-range number is tilt_level's."""
@@ -329,20 +336,40 @@ class MetronomeBit(Bit):
         if not math.isfinite(at) or not _usable_angle(angle):
             return []
         self._tilt, self._level = angle, tilt_level(angle)
+        value = round(self._level * 127)
         if self._started:
-            phase, _ = phase_of(self._seq.beat_at(at - self.cue_horizon))
+            phase, r = phase_of(self._seq.beat_at(at - self.cue_horizon))
+            # The walk runs a look-ahead early: once it has sent round r's
+            # ending (gain 127, master 1.0), a tilt still in the answer would
+            # land after it and dim the ending, so it counts as the ending's.
+            if (phase == "answer"
+                    and self._next_beat > round_start(r) + ENDING_OFF):
+                phase = "ending"
             if phase == "ending":
-                return []
+                return self._late_restore(r, value, at)
             music = phase in TILT_PHASES
         else:
             music = False
-        value = round(self._level * 127)
         if value == self._sent_gain:
             return []
         out = self._gain_cues(value, at)
         if music:
             out += self._set_master(self._level, at)
         return out
+
+    def _late_restore(self, r: int, value: int, at: float) -> list:
+        """A tilt in round r's ending, the level already remembered: nothing
+        while the next round's restore is still to come (the walk sends it
+        with this level), but if the walk has already sent it with an older
+        level, the new level now, never stamped before that restore: the
+        gain at the round's first beat plus the light delay, the master on
+        it. The last round has no restore: its ending ignores the tilt."""
+        nxt = round_start(r + 1)
+        if r + 1 >= ROUNDS or self._next_beat <= nxt or value == self._sent_gain:
+            return []
+        t_rs = self._seq.time_at(nxt)
+        return (self._gain_cues(value, max(at, t_rs + self._light_delay()))
+                + self._set_master(self._level, max(at, t_rs)))
 
     def _set_master(self, level: float, when: float) -> list:
         """The music's master at `level` from `when`: cc 7 on each playing
