@@ -422,3 +422,56 @@ def test_loop_beats_is_refused_for_a_one_shot_or_a_bad_length():
     with pytest.raises(ValueError, match="positive"):
         seq.add_track("t", mf(*note(60, 0, 1)), part=0, loop=True,
                       loop_beats=0.0)
+
+
+# -- tempo changes -------------------------------------------------------
+
+def _note_on_times(bpm, change_to, at_beat, beats):
+    """`when` of every note-on from a one-beat loop (a note-on on beat 0),
+    advanced tick by tick over `beats` beats, with a tempo change to
+    `change_to` at grid beat `at_beat`."""
+    seq = Sequencer(bpm)
+    seq.add_track("pulse", midi=mf(*note(60, 0.0, 0.5), end=1.0), part=0,
+                  loop=True, loop_beats=1.0)
+    seq.start(0.0)
+    seq.set_bpm(change_to, at_beat)
+    seq.enable("pulse", 0.0)
+    end = seq.time_at(beats)
+    return [c.when for c in run(seq, 0.0, end) if isinstance(c, MusicCue)
+            and c.status & 0xF0 == 0x90 and c.when < end]
+
+
+def test_set_bpm_keeps_earlier_beats_and_bends_later_ones():
+    seq = Sequencer(80.0)
+    seq.start(100.0)
+    seq.set_bpm(100.0, from_beat=16.0)
+    assert seq.time_at(8.0) == pytest.approx(106.0)          # 0.75 s a beat
+    assert seq.time_at(16.0) == pytest.approx(112.0)
+    assert seq.time_at(20.0) == pytest.approx(112.0 + 4 * 0.6)
+    assert seq.beat_at(seq.time_at(19.5)) == pytest.approx(19.5)
+    assert seq.beat_at(105.25) == pytest.approx(7.0)
+    assert seq.bpm == 100.0
+
+
+def test_two_changes_stack_and_an_earlier_one_is_refused():
+    seq = Sequencer(80.0)
+    seq.start(0.0)
+    seq.set_bpm(100.0, 16.0)
+    seq.set_bpm(120.0, 32.0)
+    assert seq.time_at(36.0) == pytest.approx(12.0 + 9.6 + 2.0)
+    with pytest.raises(ValueError):
+        seq.set_bpm(80.0, 20.0)
+
+
+def test_start_clears_tempo_changes():
+    seq = Sequencer(80.0)
+    seq.start(0.0)
+    seq.set_bpm(140.0, 4.0)
+    seq.start(50.0)
+    assert seq.time_at(8.0) == pytest.approx(56.0)
+    assert seq.bpm == 80.0
+
+
+def test_a_loop_keeps_its_grid_across_a_tempo_change():
+    whens = _note_on_times(bpm=80.0, change_to=100.0, at_beat=4.0, beats=8)
+    assert whens == pytest.approx([0.0, 0.75, 1.5, 2.25, 3.0, 3.6, 4.2, 4.8])
