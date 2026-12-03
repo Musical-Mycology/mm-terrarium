@@ -1,39 +1,36 @@
 [bit]
 name = "MetronomeBit"
-version = "1.0.0"
-description = "Call-and-response rhythm game"
+version = "2.0.0"
+description = "Metronome: a single-player, unscored test Bit whose every light is a Lux Aeterna preset fired through a declared Function"
 entry = "metronome_bit:MetronomeBit"
-kind = "r_game"
+kind = "tool"
 author = "Musical Mycology"
 requires_terrarium_api = 1
 
 [launch]
-room_types = ["DEMO", "VENUE"]
-default_room_type = "DEMO"
-default_devices = 2
-setup_seconds = 20
-expected_run_seconds = 45
-transport = "any"
+room_types = ["MIDITEST"]
+default_room_type = "MIDITEST"
+default_devices = 0
 default_join_role = "player"
+device_instrument = "tuneshroom"
+manual_devices = true
 
 [launch.nodes]
 player = "METRO_PLAYER_NODE"
+devtower = "METRO_DEVTOWER_NODE"
 
 [start]
-when = "admin"
-key = "metro-dev"
-min_scored = 1
+when = "immediate"
 
 [console]
 display_name = "Metronome"
-notes = "Players tap back the 4-beat call."
+notes = "Connect one ie<N> Tuneshroom (the player) and optionally one devtower<N> Dev Tower; any other device keeps its own solo behaviour. Every light is a Lux Aeterna preset fired through a declared Function, listed in the function table so each can be fired by hand at a chosen device."
+
+[assets]
+# Placeholder one-measure loops, to be replaced with the real tracks.
+drums = "assets/drums.mid"
+drums_half = "assets/drums_half.mid"
+bass = "assets/bass.mid"
 
 [results]
-keys = ["phrases", "successes"]
-
-[rhythm]
-bpm = 100
-beats_per_cycle = 8
-cycles = 4
-grading_window_ms = 50
-input_offset_ms = 0
+keys = ["rounds", "final_bpm"]
