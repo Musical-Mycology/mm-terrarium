@@ -1,0 +1,250 @@
+"""tests/test_metronome_tilt.py: MetronomeBit 2.0.0's tilt scales the light
+gain on both devices and the Room music's master level in the count-in,
+presentation and answer phases; endings run at full (Task 8 of the
+Metronome plan)."""
+
+import pytest
+
+from bits.metronome.lights import GAIN_CC
+from bits.metronome.metronome_bit import ENDING_OFF, END_BEAT, round_start
+from control.bit import MEAN_TAP_DELAY_S
+from control.cues import LightCue, MusicCue
+from tests.metronome_helpers import (
+    DEVTOWER,
+    HORIZON,
+    PLAYER,
+    at_answer,
+    beat80,
+    gain,
+    gains,
+    joined,
+    press_start,
+    run_cues_between,
+    run_cues_until,
+    run_until,
+    tick,
+    tilt,
+    time_of,
+)
+
+
+def _at_answer(**kw):
+    return at_answer(**kw)
+
+
+_tilt = tilt
+_gain = gain
+_beat = beat80
+_run_cues_until = run_cues_until
+_run_cues_between = run_cues_between
+
+
+def _masters(cues):
+    """The cc 7 MusicCues among `cues`, as (part, value, when)."""
+    return [(c.status & 0x0F, c.data2, c.when) for c in cues
+            if isinstance(c, MusicCue) and c.status & 0xF0 == 0xB0
+            and c.data1 == 7]
+
+
+def _scaled(bit, level):
+    """Each playing track's cc 7 at master `level`, in track order."""
+    return [max(0, min(127, round(tr.cc7 * level)))
+            for tr in bit._seq._tracks.values() if tr.on]
+
+
+# -- the brief's tests -------------------------------------------------------
+
+def test_tilt_sets_gain_on_both_devices_and_the_music():
+    bit = _at_answer(); out = _tilt(bit, 40.0)
+    gains = {(c.dev, c.data1, c.data2) for c in out if isinstance(c, LightCue)}
+    assert gains == {("ie1", GAIN_CC, 76), ("devtower1", GAIN_CC, 76)}
+    assert [c.data2 for c in out if isinstance(c, MusicCue) and c.data1 == 7]
+    assert bit.status()["level"] == pytest.approx(0.6)
+
+
+def test_upright_is_twenty_percent_and_eighty_degrees_is_full():
+    bit = _at_answer()
+    assert _gain(_tilt(bit, 0.0)) == 25 and _gain(_tilt(bit, 80.0)) == 127
+
+
+def test_an_unchanged_level_sends_nothing():
+    bit = _at_answer(); _tilt(bit, 40.0); assert _tilt(bit, 40.1) == []
+
+
+def test_tilt_is_ignored_in_the_ending_which_runs_at_full():
+    bit = _at_answer(); _tilt(bit, 0.0)
+    fired = _run_cues_until(bit, _beat(12) + 0.1)
+    assert _gain(fired) == 127
+    assert _tilt(bit, 10.0, moment=_beat(13)) == []
+
+
+def test_the_next_round_returns_to_the_last_tilt():
+    bit = _at_answer(); _tilt(bit, 0.0); _run_cues_until(bit, _beat(13))
+    _tilt(bit, 40.0, moment=_beat(14))
+    assert _gain(_run_cues_between(bit, _beat(19), _beat(20) + 0.1)) == 76
+
+
+@pytest.mark.parametrize("args", [["ie1"], ["ie1", float("nan")], ["ie1", 500.0], ["ie1", -30.0], []])
+def test_tilt_garbage_never_raises(args):
+    out = _at_answer().verb_handlers()["tilt"]("ie1", args, _beat(8))
+    assert isinstance(out, list)
+
+
+# -- the controller's rulings -------------------------------------------------
+
+def test_the_gain_and_master_cues_carry_the_handlers_at():
+    bit = _at_answer()
+    at = _beat(8) + HORIZON
+    out = bit.verb_handlers()["tilt"](PLAYER, [PLAYER, 40.0], at)
+    assert {w for _, _, w in gains(out)} == {at}
+    masters = _masters(out)
+    assert {w for _, _, w in masters} == {at}
+    assert [v for _, v, _ in masters] == _scaled(bit, 0.6)
+    assert sorted(p for p, _, _ in masters) == [0, 1]   # drums_half is off
+
+
+def test_tilt_from_anyone_but_the_seated_player_is_ignored():
+    bit = _at_answer()
+    assert _tilt(bit, 40.0, dev="ie9") == []
+    assert _tilt(bit, 40.0, dev=DEVTOWER) == []
+    assert bit.status()["level"] == 1.0
+    unseated = joined(player=False, horizon=HORIZON)
+    assert _tilt(unseated, 40.0, moment=5.0) == []
+
+
+def test_with_no_dev_tower_the_gain_goes_to_the_player_only():
+    bit = _at_answer(devtower=False)
+    out = _tilt(bit, 40.0)
+    assert {(d, v) for d, v, _ in gains(out)} == {(PLAYER, 76)}
+    assert _masters(out)
+    ending = _run_cues_until(bit, _beat(12) + 0.1)
+    assert {(d, v) for d, v, _ in gains(ending)} == {(PLAYER, 127)}
+    assert bit._seq._master == 1.0
+
+
+def test_after_the_restore_the_same_level_sends_nothing():
+    bit = _at_answer(); _tilt(bit, 40.0)
+    restored = _run_cues_until(bit, _beat(20) + 0.1)
+    assert [v for _, v, _ in gains(restored)] == [127, 127, 76, 76]
+    assert _tilt(bit, 40.0, moment=_beat(21)) == []
+    assert _gain(_tilt(bit, 0.0, moment=_beat(21))) == 25
+
+
+def test_the_ending_runs_the_music_at_full_and_the_round_restores_it():
+    bit = _at_answer(); _tilt(bit, 0.0)
+    assert bit._seq._master == pytest.approx(0.2)
+    _run_cues_until(bit, _beat(12) + 0.1)
+    assert bit._seq._master == 1.0
+    _run_cues_between(bit, _beat(19), _beat(20) + 0.1)
+    assert bit._seq._master == pytest.approx(0.2)
+
+
+def test_the_walks_gain_lands_with_the_lights_and_the_master_on_the_beat():
+    bit = joined(horizon=HORIZON)
+    bit.carried[MEAN_TAP_DELAY_S] = 0.040
+    press_start(bit)
+    run_until(bit, _beat(7.5))
+    _tilt(bit, 0.0)
+    ending = run_until(bit, _beat(12) + 0.1)
+    beat12 = time_of(bit, round_start(0) + ENDING_OFF)
+    whens = [w for _, _, w in gains(ending)]
+    assert len(whens) == 2 and all(w == pytest.approx(beat12 + 0.040)
+                                   for w in whens)
+    full = [(v, w) for _, v, w in _masters(ending) if w > beat12 - 1e-6]
+    assert full and all(w == pytest.approx(beat12) for _, w in full)
+
+
+def test_a_late_tilt_in_the_ending_is_restored_at_the_next_round():
+    bit = _at_answer(); _tilt(bit, 40.0)
+    _run_cues_until(bit, _beat(18))
+    assert _tilt(bit, 80.0, moment=_beat(18)) == []
+    assert bit.status()["level"] == pytest.approx(1.0)
+    assert _gain(_run_cues_between(bit, _beat(19), _beat(20) + 0.1)) == 127
+
+
+@pytest.mark.parametrize("bad", [None, "40", float("nan"), float("inf"),
+                                 True, [40.0], {"a": 1}])
+def test_an_unusable_angle_changes_nothing(bad):
+    bit = _at_answer(); _tilt(bit, 40.0)
+    assert _tilt(bit, bad) == []
+    assert bit.status()["level"] == pytest.approx(0.6)
+    assert bit.status()["tilt"] == 40
+
+
+@pytest.mark.parametrize("at", [None, "soon", float("nan"), float("inf")])
+def test_an_unusable_at_changes_nothing(at):
+    bit = _at_answer()
+    assert bit.verb_handlers()["tilt"](PLAYER, [PLAYER, 40.0], at) == []
+    assert bit.status()["level"] == 1.0
+
+
+def test_args_that_are_not_a_list_never_raise():
+    bit = _at_answer()
+    for args in (None, 40.0, "ie1", (PLAYER, 40.0), {1: 40.0}):
+        assert isinstance(bit.verb_handlers()["tilt"](PLAYER, args, _beat(8)),
+                          list)
+
+
+def test_a_signed_folded_or_huge_angle_uses_the_tilt_curve():
+    bit = _at_answer()
+    assert _gain(_tilt(bit, -40.0)) == 76         # a phone's signed angle
+    assert _tilt(bit, 140.0) == []                # folded to 40: unchanged
+    assert _gain(_tilt(bit, 10 ** 400)) == 25     # past 180: upright
+
+
+def test_status_shows_the_angle_rounded_and_the_level():
+    bit = _at_answer()
+    s = bit.status()
+    assert s["tilt"] == 0 and s["level"] == 1.0
+    _tilt(bit, 39.6)
+    s = bit.status()
+    assert s["tilt"] == 40
+    assert s["level"] == pytest.approx(0.2 + 0.8 * 39.6 / 80)
+
+
+def test_before_start_tilt_sets_the_light_gain_only():
+    bit = joined(horizon=HORIZON)
+    out = _tilt(bit, 40.0, moment=5.0)
+    assert {(d, v) for d, v, _ in gains(out)} == {(PLAYER, 76), (DEVTOWER, 76)}
+    assert not [c for c in out if isinstance(c, MusicCue)]
+    assert _tilt(bit, 40.0, moment=5.1) == []
+
+
+def test_start_plays_the_music_at_the_level_tilted_before_it():
+    bit = joined(horizon=HORIZON)
+    _tilt(bit, 0.0, moment=5.0)
+    out = press_start(bit) + run_until(bit, _beat(0) + 0.1)
+    assert bit._seq._master == pytest.approx(0.2)
+    drums = [v for p, v, _ in _masters(out) if p == 0]
+    assert drums and all(v <= round(127 * 0.2) for v in drums)
+
+
+def test_after_the_last_ending_tilt_sets_the_light_gain_only():
+    bit = _at_answer(); _tilt(bit, 40.0)
+    run_until(bit, time_of(bit, END_BEAT) + 0.1)
+    out = _tilt(bit, 0.0, moment=time_of(bit, END_BEAT) + 0.1)
+    assert {(d, v) for d, v, _ in gains(out)} == {(PLAYER, 25), (DEVTOWER, 25)}
+    assert not [c for c in out if isinstance(c, MusicCue)]
+
+
+def test_a_stall_gives_the_same_gain_and_master_cues_as_ticking():
+    """Tilt in round 0, then one call spanning three endings and the
+    restores between them gives the same gain and cc 7 cues, in the same
+    order and at the same times, as ticking every 1/44 s does."""
+    def tilted():
+        bit = _at_answer(); _tilt(bit, 40.0)
+        return bit
+
+    ticked = tilted()
+    ticked_cues = tick(ticked, beats=40,
+                       start_beat=ticked._seq.beat_at(ticked._now))
+    stalled = tilted()
+    stalled_cues = stalled.fires(ticked._now)
+
+    def levels(cues):
+        return ([(d, v, round(w, 6)) for d, v, w in gains(cues)],
+                [(p, v, round(w, 6)) for p, v, w in _masters(cues)])
+
+    assert levels(stalled_cues) == levels(ticked_cues)
+    assert [v for _, v, _ in gains(ticked_cues)] \
+        == [127, 127, 76, 76] * 2 + [127, 127]

@@ -5,6 +5,7 @@ from collections import Counter
 
 import pytest
 
+from bits.metronome.lights import GAIN_CC
 from control.bit import MEAN_TAP_DELAY_S
 from control.cues import FireFunction, LightCue, MusicCue, MusicPurge, PixelFlashCue, SolidCue
 from tests.metronome_helpers import (
@@ -270,7 +271,8 @@ def test_with_no_dev_tower_the_beat_shows_on_the_player():
 def test_no_bare_light_cue_ever():
     cues = _run_cues(_started(), beats=40)
     assert not [c for c in cues
-                if isinstance(c, (LightCue, PixelFlashCue, SolidCue, tuple))]
+                if isinstance(c, (LightCue, PixelFlashCue, SolidCue, tuple))
+                and not (isinstance(c, LightCue) and c.data1 == GAIN_CC)]
 
 
 def test_beat_pl_is_a_full_pulse_on_the_player():

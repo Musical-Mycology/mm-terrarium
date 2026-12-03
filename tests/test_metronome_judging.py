@@ -3,6 +3,7 @@ squeeze against the four answer beats (Task 6 of the Metronome plan)."""
 
 import pytest
 
+from bits.metronome.lights import GAIN_CC
 from bits.metronome.metronome_bit import ANSWER_OFF, round_start
 from control.beat_judge import JUDGE_DELAY_S, slot_close
 from control.bit import MEAN_TAP_DELAY_S
@@ -288,11 +289,6 @@ def test_a_gesture_with_no_player_seated_is_ignored():
     assert gesture(bit, "tap", 5.0) == []
 
 
-def test_tilt_is_accepted_and_does_nothing_yet():
-    bit = _at_answer()
-    assert bit.verb_handlers()["tilt"](PLAYER, [PLAYER, 40.0], _beat(8)) == []
-
-
 @pytest.mark.parametrize("at", [None, "soon", float("nan"), float("inf")])
 def test_a_bad_at_never_raises(at):
     bit = _at_answer()
@@ -310,4 +306,5 @@ def test_handlers_only_ever_fire_functions():
     assert out and all(isinstance(c, FireFunction) for c in out)
     cues = _run_until(bit, _beat(24))
     assert not [c for c in cues
-                if isinstance(c, (LightCue, PixelFlashCue, SolidCue, tuple))]
+                if isinstance(c, (LightCue, PixelFlashCue, SolidCue, tuple))
+                and not (isinstance(c, LightCue) and c.data1 == GAIN_CC)]

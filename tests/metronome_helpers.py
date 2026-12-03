@@ -2,10 +2,11 @@
 registry, seat its devices, press Start, tick fires() as the engine does and
 send the player's gestures as Control does."""
 
+from bits.metronome.lights import GAIN_CC
 from bits.metronome.metronome_bit import ANSWER_OFF, round_start
 from control.beat_judge import JUDGE_DELAY_S
 from control.bit_registry import BitRegistry
-from control.cues import FireFunction
+from control.cues import FireFunction, LightCue
 
 NAME = "MetronomeBit"
 TICK = 1.0 / 44
@@ -140,3 +141,41 @@ def play_round(bit, r, verbs):
     beat k (None leaves beat k silent); the handlers' cues, in order."""
     run_until(bit, time_of(bit, round_start(r)))
     return answer_on_beat(bit, verbs, r)
+
+
+# -- tilt ---------------------------------------------------------------------
+
+def tilt(bit, angle, moment=None, dev=PLAYER):
+    """`dev`'s tilt of `angle` degrees made at `moment` (by default the last
+    tick), as Control hands it to the Bit: at the moment plus the Bit's cue
+    horizon. The handler's cues."""
+    if moment is None:
+        moment = bit._now
+    return bit.verb_handlers()["tilt"](dev, [dev, angle],
+                                       moment + bit.cue_horizon)
+
+
+def gains(cues):
+    """The gain lane LightCues among `cues`, as (dev, value, when)."""
+    return [(c.dev, c.data2, c.when) for c in cues
+            if isinstance(c, LightCue) and c.data1 == GAIN_CC]
+
+
+def gain(cues):
+    """The one gain value the gain LightCues among `cues` send (every one
+    must agree), or None with none."""
+    values = {v for _, v, _ in gains(cues)}
+    assert len(values) <= 1, values
+    return next(iter(values), None)
+
+
+def run_cues_until(bit, t):
+    """run_until under the name the tilt tests use."""
+    return run_until(bit, t)
+
+
+def run_cues_between(bit, t0, t1):
+    """Tick up to `t0`, dropping what comes out, then on to `t1`; what the
+    second stretch returned, in order."""
+    run_until(bit, t0)
+    return run_until(bit, t1)

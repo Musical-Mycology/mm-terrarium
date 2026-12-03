@@ -50,28 +50,43 @@ the light delay. A pulse whose beat the walk emitted before the round
 closed (a silent last slot closes just after the walk passes the ending's
 downbeat) fires as the round closes, stamped with its own beat.
 
-Tilt comes later
-(docs/superpowers/specs/2026-12-02-metronome-lux-test-bit-design.md).
+Tilt. The seated player's tilt angle (args[1], in degrees) maps through
+rounds.tilt_level to a level from 0.2 (upright) to 1.0 (80 degrees and
+past). In the count-in, presentation and answer phases (the phase of the
+tilt's moment, `at - cue_horizon`, as for a gesture) the handler sends the
+level to the GAIN_CC lane of the player and of the Dev Tower if seated, as
+LightCues at `at`, and to the music through Sequencer.set_master. This is
+the one place the Bit emits a light cue itself: a gain is a continuous
+control, not an effect, and no Function writes GAIN_CC. A tilt whose 7-bit
+gain equals the last one sent to the devices (by the handler or the walk)
+sends nothing. In an ending a tilt sends nothing but is remembered: the
+walk sends gain 127 and master 1.0 at each ending's first beat and, at the
+next round's first beat, the level for the last angle received, each gain
+stamped with the beat plus the light delay and each master with the beat,
+so a stall gives the same cues as ticking. Before Start and after the last
+ending (no music to scale) a tilt sets the light gain only; Start sets the
+master to the level tilted before it, so the music comes in at it.
 """
 
 from __future__ import annotations
 
 import math
 import re
+from numbers import Real
 from pathlib import Path
 
 from control.beat_judge import beat_error, is_hit, slot_close, slot_index
 from control.bit import MEAN_TAP_DELAY_S, Bit
-from control.cues import ROOM, FireFunction, MusicCue
+from control.cues import ROOM, FireFunction, LightCue, MusicCue
 from control.functions import FunctionTable
 from control.midifile import read_midi_file
 from control.roles import Role, RoleClass, RoleTable
 from control.sequencer import Sequencer
 
-from .lights import (DEVTOWER_LIGHT, DEVTOWER_ZONES, PLAYER_LIGHT, PULSES,
-                     function_table)
+from .lights import (CC, DEVTOWER_LIGHT, DEVTOWER_ZONES, GAIN_CC,
+                     PLAYER_LIGHT, PULSES, function_table)
 from .rounds import (BEATS_PER_MEASURE, ROUND_MEASURES, ROUNDS, START_BPM,
-                     Verdict, ending_for, next_bpm)
+                     Verdict, ending_for, next_bpm, tilt_level)
 
 PLAYER_NODE = "METRO_PLAYER_NODE"
 DEVTOWER_NODE = "METRO_DEVTOWER_NODE"
@@ -157,6 +172,7 @@ def beat_light(beat: int) -> str | None:
 GESTURES = ("tap", "swing", "squeeze")
 SLOTS = BEATS_PER_MEASURE       # answer slots per round, one per answer beat
 ERRORS_KEPT = 8                 # status()'s errors_ms, the latest signed errors
+TILT_PHASES = ("countin", "presentation", "answer")     # tilt acts in these
 
 
 # The Function each beat light fires: with a Dev Tower seated, then without.
@@ -190,6 +206,12 @@ class MetronomeBit(Bit):
         self._slots: list[list[Verdict | None]] = [
             [None] * SLOTS for _ in range(ROUNDS)]
         self._errors_ms: list[float] = []
+        # Tilt: the last usable angle received (0 before any) and its level
+        # (1.0 before any), and the 7-bit gain last sent to the devices, by
+        # the handler or the walk (None before any).
+        self._tilt: float = 0
+        self._level = 1.0
+        self._sent_gain: int | None = None
 
     # -- declarations -----------------------------------------------------
 
@@ -250,6 +272,10 @@ class MetronomeBit(Bit):
             return "already started"
         self._started = True
         self._seq.start(at + START_DELAY_S)
+        # The music comes in at the level tilted before Start: every track's
+        # cc 7 goes out scaled when the walk enables it on beat 0, so the
+        # cues set_master returns here would only repeat that early.
+        self._seq.set_master(self._level, at)
         out: list = [MusicCue(ROOM, 0xC0 | part, program, 0, when=at)
                      for part, program in enumerate(PART_PROGRAMS)
                      if program is not None]
@@ -265,8 +291,8 @@ class MetronomeBit(Bit):
                     for v in self._slots[r]]
         return {"state": state, "round": r + 1, "phase": phase,
                 "bpm": self._bpms[min(r, len(self._bpms) - 1)],
-                # No tilt yet (Task 8): at rest.
-                "verdicts": verdicts, "tilt": 0, "level": 1.0,
+                "verdicts": verdicts, "tilt": round(self._tilt),
+                "level": self._level,
                 "errors_ms": list(self._errors_ms)}
 
     def result(self) -> dict:
@@ -284,9 +310,53 @@ class MetronomeBit(Bit):
         handlers["tilt"] = self._on_tilt
         return handlers
 
-    def _on_tilt(self, dev: str, args: list, at) -> list:
-        """Accepted and ignored until tilt is built (Task 8)."""
-        return []
+    def _on_tilt(self, dev: str, args, at) -> list:
+        """The seated player's tilt, args[1] degrees, at its moment `at -
+        cue_horizon`: remembered, then in the count-in, presentation or
+        answer phase the gain on both devices and the music's master, at
+        `at`; before Start or after the last ending the gain only; in an
+        ending nothing (the walk restores it at the next round). [] when
+        the 7-bit gain is unchanged from the last one sent. Anyone else's
+        tilt, a missing or non-numeric angle, or an unusable `at` is []
+        and changes nothing; an out-of-range number is tilt_level's."""
+        if self.player is None or dev != self.player:
+            return []
+        try:
+            at = float(at)
+            angle = args[1]
+        except (TypeError, ValueError, IndexError, KeyError):
+            return []
+        if not math.isfinite(at) or not _usable_angle(angle):
+            return []
+        self._tilt, self._level = angle, tilt_level(angle)
+        if self._started:
+            phase, _ = phase_of(self._seq.beat_at(at - self.cue_horizon))
+            if phase == "ending":
+                return []
+            music = phase in TILT_PHASES
+        else:
+            music = False
+        value = round(self._level * 127)
+        if value == self._sent_gain:
+            return []
+        out = self._gain_cues(value, at)
+        if music:
+            out += self._set_master(self._level, at)
+        return out
+
+    def _set_master(self, level: float, when: float) -> list:
+        """The music's master at `level` from `when`: cc 7 on each playing
+        track only. drums and drums_half share part 0, so the one not
+        playing must not send its cc 7 there; it is scaled when it enters."""
+        return [c for c in self._seq.set_master(level, when)
+                if self._seq.is_on(c.tag)]
+
+    def _gain_cues(self, value: int, when: float) -> list:
+        """The 7-bit gain `value` on the GAIN_CC lane of the player and the
+        Dev Tower, each if seated, at `when`; noted as the last sent."""
+        self._sent_gain = value
+        return [LightCue(d, CC, GAIN_CC, value, when=when)
+                for d in (self.player, self.devtower) if d is not None]
 
     def _on_gesture(self, gesture: str, dev: str, at) -> list:
         """The seated player's gesture: judged in the open slot its moment
@@ -490,10 +560,16 @@ class MetronomeBit(Bit):
             # track enters at this beat.
             out += self._close_due(math.inf, through=r - 1)
             seq.set_bpm(self._bpms[min(r, len(self._bpms) - 1)], b)
-            out += seq.disable("drums_half", when) + seq.enable("drums", when)
+            # Back to the level for the last angle received, set between the
+            # drop and the entry so the entering track's cc 7 is scaled by it.
+            out += seq.disable("drums_half", when)
+            out += self._set_level(self._level, when)
+            out += seq.enable("drums", when)
             out += self._fire_both("end_stop", when)    # round r - 1's ending
         elif b == round_start(r) + ENDING_OFF:
-            out += seq.disable("drums", when) + seq.enable("drums_half", when)
+            out += seq.disable("drums", when)
+            out += self._set_level(1.0, when)       # the ending runs at full
+            out += seq.enable("drums_half", when)
             out += self._fire_dt("resp_clear_dt", when)
         pulse = ending_pulse(b)
         if pulse is not None:
@@ -502,6 +578,14 @@ class MetronomeBit(Bit):
         if kind is not None:
             out += self._fire_beat(kind, when)
         return out
+
+    def _set_level(self, level: float, when: float) -> list:
+        """The walk's level on beat `when`: the music's master on the beat,
+        the gain on both devices with the beat's lights (plus the light
+        delay). Always sent, so a tick and a stall give the same cues."""
+        return (self._set_master(level, when)
+                + self._gain_cues(round(level * 127),
+                                  when + self._light_delay()))
 
     def _fire_beat(self, kind: str, when: float) -> list:
         """A beat light on the Dev Tower, or on the player with none."""
@@ -533,3 +617,11 @@ class MetronomeBit(Bit):
         if r >= len(self._endings) or self._endings[r] is None:
             return []
         return self._fire_both(f"end_{self._endings[r]}_p{n}", when)
+
+
+def _usable_angle(angle) -> bool:
+    """A real number, not a bool, not NaN or infinite. Any such number is
+    usable, however far out of range: tilt_level folds and clamps it."""
+    if isinstance(angle, bool) or not isinstance(angle, Real):
+        return False
+    return not (isinstance(angle, float) and not math.isfinite(angle))
