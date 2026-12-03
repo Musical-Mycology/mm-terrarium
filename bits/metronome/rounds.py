@@ -26,6 +26,7 @@ def _hits(verdicts: list[Verdict]) -> int:
 
 def ending_for(verdicts: list[Verdict]) -> str | None:
     """Pick the ending: a gesture for four hits of one gesture, else a generic level."""
+    verdicts = verdicts[:4]
     hits = _hits(verdicts)
     if hits == 0:
         return None
@@ -55,10 +56,15 @@ def tilt_level(gamma) -> float:
     Anything that is not a finite real number (including bool, NaN, infinities
     and non-numbers) counts as 0 degrees.
     """
-    if isinstance(gamma, bool) or not isinstance(gamma, Real) or not math.isfinite(gamma):
+    if isinstance(gamma, bool) or not isinstance(gamma, Real):
         angle = 0.0
     else:
-        angle = min(abs(float(gamma)), 180.0)
+        magnitude = abs(gamma)
+        if isinstance(magnitude, float) and not math.isfinite(magnitude):
+            angle = 0.0
+        else:
+            # Compare before converting so a huge int cannot overflow float().
+            angle = 180.0 if magnitude > 180 else float(magnitude)
     if angle > 90.0:
         angle = 180.0 - angle
     return 0.2 + 0.8 * min(angle, 80.0) / 80.0

@@ -15,6 +15,9 @@ M = (False, None)
     ([H("tap"), M, H("swing"), M], "g2"),
     ([M, M, H("squeeze"), M], "g1"),
     ([M, M, M, M], None),
+    ([H("tap")] * 5, "tap"),
+    ([H("tap"), H("tap"), H("swing"), H("tap"), H("tap")], "g4"),
+    ([H("tap"), M, M, M, H("tap"), H("tap")], "g1"),
 ])
 def test_ending_for(verdicts, ending):
     assert ending_for(verdicts) == ending
@@ -39,6 +42,7 @@ def test_mixed_four_hits_still_raise_the_tempo():
     (100, 1.00), (135, 0.65), (180, 0.20), (500, 0.20), (-30, 0.50),
     (float("nan"), 0.20), (None, 0.20), ("x", 0.20),
     (True, 0.20), (False, 0.20), (float("inf"), 0.20), (float("-inf"), 0.20),
+    (10**400, 0.20), (-10**400, 0.20),
 ])
 def test_tilt_level(gamma, level):
     assert tilt_level(gamma) == pytest.approx(level)
